@@ -336,8 +336,10 @@ def test_write_usage_round_trips(tmp_path: Path) -> None:
         n_cache_write_tokens=None,
         n_output_tokens=0,
     )
-    path = write_usage(tmp_path, usage)
-    assert path == tmp_path / "usage.json"
+    logs = tmp_path / "fixture_logs"
+    logs.mkdir()
+    path = write_usage(logs, usage)
+    assert path == logs / "usage.json"
     text = path.read_text(encoding="utf-8")
     assert text.endswith("\n")
     loaded = json.loads(text)
@@ -349,3 +351,24 @@ def test_write_usage_rejects_a_hand_made_dict(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="build_usage"):
         write_usage(tmp_path, {"schema_version": 1})
     assert not (tmp_path / "usage.json").exists()
+
+
+def test_write_usage_does_not_follow_a_symlink(tmp_path: Path) -> None:
+    usage = build_usage(
+        harness="fixture_harness",
+        profile=_profile(),
+        price_table_version="fixture-2000-01-01",
+        source="fixture",
+        n_input_tokens=1000,
+        n_cache_read_tokens=0,
+        n_cache_write_tokens=None,
+        n_output_tokens=0,
+    )
+    logs = tmp_path / "fixture_logs"
+    logs.mkdir()
+    outside = tmp_path / "fixture_outside.txt"
+    outside.write_text("unchanged\n", encoding="utf-8")
+    (logs / "usage.json").symlink_to(outside)
+    with pytest.raises(OSError):
+        write_usage(logs, usage)
+    assert outside.read_text(encoding="utf-8") == "unchanged\n"

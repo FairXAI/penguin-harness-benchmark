@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from harness_adapters.common.models import ModelsConfigError, load_models, read_api_key
 from harness_adapters.common.scrub import (
     MIN_SECRET_LENGTH,
     PATTERNS,
@@ -24,6 +25,8 @@ from harness_adapters.common.scrub import (
     scrub_bytes,
     scrub_dir,
 )
+
+MODELS_FIXTURE = Path(__file__).parent / "fixtures" / "models_fixture.yaml"
 
 SCANNER = Path(
     os.environ.get(
@@ -374,3 +377,47 @@ def test_no_secrets_still_runs_the_pattern_pass(tmp_path: Path) -> None:
     report = scrub_dir(tmp_path)
     assert report.pattern_hits == {"bearer header": 1}
     assert (tmp_path / "agent.log").read_text(encoding="utf-8") == SCRUBBED["bearer header"] + "\n"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        FIXTURE_SECRET,
+        "fx-7f3a9c",  # exactly MIN_SECRET_LENGTH + 1
+        "fx-7f3a9",  # exactly MIN_SECRET_LENGTH
+        "fx-7f3a",  # one short
+        "fixture value 7f3a",  # inner space is fine
+        " " + FIXTURE_SECRET,
+        FIXTURE_SECRET + "\n",
+        "fx-7f3a\x07c9",
+    ],
+)
+def test_read_api_key_and_scrub_accept_the_same_keys(value: str) -> None:
+    profile = load_models(MODELS_FIXTURE).profile("fixture-openai")
+    try:
+        read_api_key(profile, {"FIXTURE_API_KEY": value})
+        read_accepts = True
+    except ModelsConfigError:
+        read_accepts = False
+    try:
+        scrub_bytes(b"data", [value])
+        scrub_accepts = True
+    except ValueError:
+        scrub_accepts = False
+    assert read_accepts == scrub_accepts
+
+
+def test_a_key_from_read_api_key_is_scrubbed_and_passes_the_scanner(tmp_path: Path) -> None:
+    profile = load_models(MODELS_FIXTURE).profile("fixture-openai")
+    key = read_api_key(profile, {"FIXTURE_API_KEY": FIXTURE_SECRET})
+    logs = tmp_path / "fixture_logs"
+    logs.mkdir()
+    log = logs / "agent.log"
+    log.write_text(f"request sent with {key}\n", encoding="utf-8")
+    assert _run_scanner(logs, (key,)).returncode == 1
+    report = scrub_dir(logs, [key])
+    assert report.ok and report.files_changed == 1 and report.literal_hits == 1
+    assert log.read_text(encoding="utf-8") == f"request sent with {REDACTED}\n"
+    after = _run_scanner(logs, (key,))
+    assert after.returncode == 0, after.stdout + after.stderr
+    assert after.stdout.strip() == "OK: no secrets found"

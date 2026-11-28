@@ -40,6 +40,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from harness_adapters.common.scrub import secret_problem
+
 SCHEMA_VERSION = 1
 
 TOP_LEVEL_FIELDS = ("schema_version", "price_table_version", "profiles")
@@ -148,7 +150,11 @@ def load_models(path: str | Path) -> ModelsFile:
 
 
 def read_api_key(profile: ModelProfile, environ: Mapping[str, str] | None = None) -> str:
-    """Return the profile's API key from the host environment. Keep the result private."""
+    """Return the profile's API key from the host environment. Keep the result private.
+
+    A value that `scrub.scrub_dir` could not remove from the logs (`scrub.secret_problem`) is
+    refused here, before anything is spent, rather than when the logs are scrubbed.
+    """
     env = os.environ if environ is None else environ
     value = env.get(profile.api_key_env)
     if value is None or not value.strip():
@@ -156,10 +162,12 @@ def read_api_key(profile: ModelProfile, environ: Mapping[str, str] | None = None
             f"Profile {profile.name!r}: the host environment variable {profile.api_key_env} "
             "(its api_key_env) is unset or empty."
         )
-    if value != value.strip():
+    problem = secret_problem(value)
+    if problem is not None:
         raise ModelsConfigError(
             f"Profile {profile.name!r}: the host environment variable {profile.api_key_env} "
-            "starts or ends with whitespace (for example a newline); export it without."
+            f"{problem}, so the log scrub could not remove it; export the key alone, "
+            "without a trailing newline."
         )
     return value
 

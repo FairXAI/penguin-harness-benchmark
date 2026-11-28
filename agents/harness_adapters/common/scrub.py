@@ -154,6 +154,21 @@ def _write_back(path: Path, data: bytes) -> None:
         handle.write(data)
 
 
+def secret_problem(secret: str) -> str | None:
+    """Say why `secret` cannot be scrubbed reliably, or return None when it can.
+
+    This is the only definition of the rule. `models.read_api_key` applies it when the key is
+    read, so a key that `scrub_dir` would refuse after the run is refused before it. The
+    reason never contains the value.
+    """
+    if len(secret) < MIN_SECRET_LENGTH:
+        return f"has fewer than {MIN_SECRET_LENGTH} characters"
+    # A trailing newline would take the log's own line break with it.
+    if secret != secret.strip() or not secret.isprintable():
+        return "starts or ends with whitespace or holds a non-printable character"
+    return None
+
+
 def _needles(secrets: Iterable[str]) -> list[bytes]:
     if isinstance(secrets, (str, bytes)):
         raise TypeError("secrets must be a collection of strings, not one string")
@@ -161,13 +176,9 @@ def _needles(secrets: Iterable[str]) -> list[bytes]:
     for secret in secrets:
         if not isinstance(secret, str):
             raise TypeError("secrets must contain strings only")
-        if len(secret) < MIN_SECRET_LENGTH:
-            raise ValueError(f"every secret must be at least {MIN_SECRET_LENGTH} characters long")
-        # A trailing newline would take the log's own line break with it.
-        if secret != secret.strip() or not secret.isprintable():
-            raise ValueError(
-                "a secret starts or ends with whitespace or holds a non-printable character"
-            )
+        problem = secret_problem(secret)
+        if problem is not None:
+            raise ValueError(f"a secret {problem}")
         values.add(secret.encode("utf-8"))
     # Longest first, so a key that contains another key is replaced whole; ties in a fixed order.
     return sorted(values, key=lambda value: (-len(value), value))

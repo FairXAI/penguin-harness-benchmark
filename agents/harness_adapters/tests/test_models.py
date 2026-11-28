@@ -436,6 +436,17 @@ def test_read_api_key_refuses_surrounding_whitespace(value: str) -> None:
     assert FIXTURE_SECRET not in message
 
 
+# "fx-7f3a" is one character short of MIN_SECRET_LENGTH; the second holds a control character.
+@pytest.mark.parametrize("value", ["fx-7f3a", "fx-7f3a\x07c9"])
+def test_read_api_key_refuses_what_the_scrub_would_refuse(value: str) -> None:
+    profile = load_models(FIXTURE_FILE).profile("fixture-openai")
+    with pytest.raises(ModelsConfigError) as err:
+        read_api_key(profile, {"FIXTURE_API_KEY": value})
+    message = str(err.value)
+    assert "FIXTURE_API_KEY" in message and "scrub" in message
+    assert "fx-7f3a" not in message
+
+
 def test_read_api_key_reads_only_its_own_variable() -> None:
     profile = load_models(FIXTURE_FILE).profile("fixture-openai")
     with pytest.raises(ModelsConfigError) as err:
