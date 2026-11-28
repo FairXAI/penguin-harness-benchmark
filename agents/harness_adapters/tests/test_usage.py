@@ -7,6 +7,7 @@ fixture's, not any provider's real prices (tests/fixtures/models_fixture.yaml).
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -372,3 +373,26 @@ def test_write_usage_does_not_follow_a_symlink(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         write_usage(logs, usage)
     assert outside.read_text(encoding="utf-8") == "unchanged\n"
+
+
+def test_write_usage_does_not_block_on_a_fifo(tmp_path: Path) -> None:
+    usage = build_usage(
+        harness="fixture_harness",
+        profile=_profile(),
+        price_table_version="fixture-2000-01-01",
+        source="fixture",
+        n_input_tokens=1000,
+        n_cache_read_tokens=0,
+        n_cache_write_tokens=None,
+        n_output_tokens=0,
+    )
+    os.mkfifo(tmp_path / "usage.json")
+    # No reader: the non-blocking open fails at once instead of waiting for one.
+    with pytest.raises(OSError):
+        write_usage(tmp_path, usage)
+    reader = os.open(tmp_path / "usage.json", os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        with pytest.raises(OSError, match="not a regular file"):
+            write_usage(tmp_path, usage)
+    finally:
+        os.close(reader)
