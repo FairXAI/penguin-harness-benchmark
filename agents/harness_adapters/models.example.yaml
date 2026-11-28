@@ -1,0 +1,22 @@
+# Shape of the host's models.yaml, read by harness_adapters/common/models.py.
+# Copy it outside the repository, fill in every <...> from the provider's official pages,
+# and never commit the filled-in copy. Loading this file as it is fails on purpose: every
+# value is a placeholder.
+#
+# api_key_env holds the NAME of a host environment variable; the key itself never goes in
+# this file. A provider that bills prompt-cache writes at their own rate also gets
+# `cache_write` under price_usd_per_mtok.
+schema_version: 1
+price_table_version: "<date the prices were copied, e.g. YYYY-MM-DD>"
+profiles:
+  <profile name>:
+    provider: "<provider>"
+    model_id: "<model id from the provider's documentation>"
+    openai_base_url: "<OpenAI-compatible base URL, or null>"
+    anthropic_base_url: "<Anthropic-compatible base URL, or null>"
+    api_key_env: "<NAME_OF_THE_KEY_VARIABLE>"
+    price_usd_per_mtok:
+      input: "<USD per million uncached input tokens>"
+      cache_read: "<USD per million cache-read input tokens>"
+      output: "<USD per million output tokens>"
+    source: "<URLs of the pages the values come from, and the date they were read>"

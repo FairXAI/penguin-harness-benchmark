@@ -1,0 +1,22 @@
+# Test fixture for harness_adapters/common/models.py. Not real providers, URLs or prices:
+# the .invalid domain is reserved and never resolves, and the prices are round numbers
+# chosen for easy hand arithmetic. Never copy them into a real models.yaml.
+schema_version: 1
+price_table_version: "fixture-2000-01-01"
+profiles:
+  fixture-openai:
+    provider: fixture-provider
+    model_id: "fixture-model-a"
+    openai_base_url: "https://fixture.invalid/openai/v1"
+    anthropic_base_url: null
+    api_key_env: FIXTURE_API_KEY
+    price_usd_per_mtok: {input: 10, cache_read: 1, output: 100}
+    source: "fixture: not real prices"
+  fixture.anthropic_2:
+    provider: fixture-provider
+    model_id: "fixture-model-b"
+    openai_base_url: null
+    anthropic_base_url: "https://fixture.invalid/anthropic"
+    api_key_env: FIXTURE_OTHER_KEY
+    price_usd_per_mtok: {input: 20, cache_read: 2, cache_write: 25, output: 200}
+    source: "fixture: not real prices"
