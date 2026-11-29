@@ -26,7 +26,8 @@ read, bash, edit and write, no web tool):
 
 ``skill_dir`` or an ``agent_state_tar`` (T38, common.inject): the Skills go to
 ``$PI_CODING_AGENT_DIR/skills/``, the reader note to ``$PI_CODING_AGENT_DIR/AGENTS.md`` (Pi's
-user skills and user instructions, docs/configuration.md). ``inject_dir`` is refused (D-04).
+user skills and user instructions, docs/configuration.md). An ``inject_dir`` (T88) adds
+its Skills and its note the same way.
 """
 
 from __future__ import annotations
@@ -70,11 +71,6 @@ class FrontierPiOptions(FrontierOptions, PiOptions):
             )
         if self.version is not None and self.version != self.harness_version:
             raise ValueError("version must equal harness_version when given")
-        if self.inject_dir is not None:
-            raise ValueError(
-                "inject_dir is not supported by FrontierPi yet: the method text a "
-                "non-Penguin training agent gets is still open (D-04)"
-            )
         if self.skill_dir is not None and self.agent_state_tar is not None:
             raise ValueError("give skill_dir or agent_state_tar, not both")
         return self
