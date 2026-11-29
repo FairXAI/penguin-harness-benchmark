@@ -51,6 +51,9 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("google api key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b")),
     ("github token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")),
     ("slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}")),
+    # The model gateway's keys. Without this a machine that does not hold the key (no literal
+    # to compare with) could not see one in a file.
+    ("gateway-style key", re.compile(r"\bep_[A-Za-z0-9_\-]{30,}")),
     (
         "key assignment",
         re.compile(

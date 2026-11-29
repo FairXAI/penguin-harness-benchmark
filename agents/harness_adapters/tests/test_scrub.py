@@ -45,6 +45,7 @@ SAMPLES = {
     "google api key": "AIza" + ("Fixture0" * 5)[:35],
     "github token": "gh" + "p_" + "Fixture0" * 5,
     "slack token": "xox" + "b-" + "Fixture0" * 2,
+    "gateway-style key": "ep" + "_" + "Fixture0" * 4,
     "key assignment": "api_key = " + "Fixture0" * 4,
     "bearer header": "Authorization: Bearer " + "Fixture0" * 4,
 }
@@ -55,6 +56,7 @@ SCRUBBED = {
     "google api key": REDACTED,
     "github token": REDACTED,
     "slack token": REDACTED,
+    "gateway-style key": REDACTED,
     "key assignment": "api_key = " + REDACTED,
     "bearer header": "Authorization: " + REDACTED,
 }
