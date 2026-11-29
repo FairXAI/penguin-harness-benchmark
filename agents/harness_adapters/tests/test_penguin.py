@@ -388,6 +388,58 @@ def test_missing_cost_file_gives_nulls_not_zeros(host, host_entry, monkeypatch) 
     assert context.model_usage is None and context.cost_usd is None
 
 
+@pytest.mark.parametrize("field, bad", [("output", None), ("cacheWrite", "many"), ("requests", True)])
+def test_missing_session_field_gives_null_not_zero(host, host_entry, monkeypatch, field, bad) -> None:
+    agent = _prepared(host, host_entry, monkeypatch)
+    _run(agent, monkeypatch, "fixture\n")
+    logs = host["trial"] / "agent"
+    _write_penguin_logs(logs)
+    group = json.loads((logs / "penguin-cost-by-session.json").read_text())["groups"][0]
+    broken = {k: v for k, v in group.items() if k != field}
+    if bad is not None:
+        broken[field] = bad
+    (logs / "penguin-cost-by-session.json").write_text(json.dumps({"groups": [group, broken]}))
+    context = AgentContext()
+    agent.populate_context_post_run(context)
+    usage = json.loads((logs / "usage.json").read_text())
+    expected = {
+        "output": (2_000_000, 800_000, None, 24),
+        "cacheWrite": (None, 800_000, 400_000, 24),
+        "requests": (2_000_000, 800_000, 400_000, None),
+    }[field]
+    got = (usage["n_input_tokens"], usage["n_cache_read_tokens"], usage["n_output_tokens"],
+           usage["n_requests"])
+    assert got == expected
+    assert usage["parse_warnings"][0] == (
+        f"penguin-cost-by-session.json: {field} missing or not a number in a session group; "
+        "written as null")
+    assert context.metadata["requests"] == expected[3]
+    if field == "requests":
+        assert len(usage["parse_warnings"]) == 1 and usage["cost_usd_recomputed"] is not None
+    else:
+        # usage.py adds its own line when a null count leaves the cost unknown.
+        assert usage["parse_warnings"][1].startswith("cost not recomputed")
+        assert context.model_usage is None and usage["cost_usd_recomputed"] is None
+
+
+def test_trial_is_scrubbed_by_pattern_after_the_run(host, host_entry, monkeypatch) -> None:
+    agent = _prepared(host, host_entry, monkeypatch)
+    _run(agent, monkeypatch, "fixture\n")
+    logs = host["trial"] / "agent"
+    _write_penguin_logs(logs)
+    # Built at run time so this file itself holds no key-shaped text.
+    shaped = "sk-" + "fixture" * 4
+    (logs / "penguin-server.log").write_text(f"request failed with key {shaped}\n")
+    (host["trial"] / "verifier-fixture.txt").write_text(f"Authorization: Bearer {shaped}\n")
+    context = AgentContext()
+    agent.populate_context_post_run(context)
+    assert shaped not in (logs / "penguin-server.log").read_text()
+    assert shaped not in (host["trial"] / "verifier-fixture.txt").read_text()
+    report = context.metadata["log_scrub"]
+    assert report["ok"] is True and report["failed"] == []
+    assert report["files_changed"] == 2 and sum(report["pattern_hits"].values()) >= 2
+
+
 def test_other_model_keys_are_reported(host, host_entry, monkeypatch) -> None:
     agent = _prepared(host, host_entry, monkeypatch)
     _run(agent, monkeypatch, "fixture\n")

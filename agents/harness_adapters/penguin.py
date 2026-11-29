@@ -24,7 +24,12 @@
 - after the run writes usage.json (cost recomputed from models.yaml) and harness_meta.json,
   replaces the parent's ``cost_usd`` and ``model_usage`` with the recomputed ones, and sets
   ``metadata["infra_error"]`` when the run never reached the model (run.sh's
-  ``server_failed`` or ``config_failed``).
+  ``server_failed`` or ``config_failed``). The token counts are re-read from
+  ``penguin cost --by session``: the parent turns a missing field into 0
+  (``agents/penguin_agent/agent.py:367-368``), usage.json needs null (SPEC 6);
+- scrubs the whole trial directory with `common.scrub.scrub_dir` (the key's value and the
+  scanner's patterns, SPEC 5.3 step 8) after the parent's literal-only scrub, and again at
+  process exit for what the verifier writes; the report goes to ``metadata["log_scrub"]``.
 
 ``skill_dir`` and ``inject_dir`` are refused for now; pack them into an ``agent_state_tar``
 (T38 adds the conversion). PenguinHarness 0.2.20 has no web tool to turn off: its built-in
@@ -35,7 +40,10 @@ input_subagent (penguin-core ``dist/index.js``, ``defaultBuiltinTools``), and ru
 
 from __future__ import annotations
 
+import atexit
 import hmac
+import math
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -56,9 +64,16 @@ from harness_adapters.common.meta import (
 )
 from harness_adapters.common.models import ModelProfile, read_api_key
 from harness_adapters.common.options import FrontierOptions
+from harness_adapters.common.scrub import scrub_dir
 from harness_adapters.common.thinking import native
 from harness_adapters.common.usage import apply_to_context, build_usage, write_usage
-from penguin_agent.agent import CLEANUP_MARGIN_SEC, PenguinAgent, PenguinOptions
+from penguin_agent.agent import (
+    CLEANUP_MARGIN_SEC,
+    PenguinAgent,
+    PenguinOptions,
+    _read_json,
+    _usage_groups,
+)
 
 HARNESS = "penguin"
 # PenguinOptions' default abort_wait_sec; with CLEANUP_MARGIN_SEC it is SOFT_STOP_MARGIN_SEC.
@@ -216,8 +231,18 @@ class FrontierPenguin(PenguinAgent):
         reported = sorted((context.model_usage or {}).keys())
         metadata = dict(context.metadata or {})
         warnings = []
-        if context.n_input_tokens is None:
+        totals, missing = session_totals(self.logs_dir)
+        if totals is None:
             warnings.append("penguin-cost-by-session.json missing or unreadable: no token counts")
+            totals = dict.fromkeys(SESSION_FIELDS)
+        else:
+            metadata["requests"] = totals["requests"]
+            if missing:
+                warnings.append(
+                    "penguin-cost-by-session.json: " + ", ".join(missing)
+                    + " missing or not a number in a session group; written as null"
+                )
+        cache_read, cache_write = totals["cacheRead"], totals["cacheWrite"]
         if reported and reported != [self.model_key()]:
             warnings.append(
                 f"penguin cost --by model lists {len(reported)} model key(s), not just -m; "
@@ -229,11 +254,14 @@ class FrontierPenguin(PenguinAgent):
             profile=profile,
             price_table_version=self.options.models.price_table_version,
             source=USAGE_SOURCE,
-            n_input_tokens=context.n_input_tokens,
-            n_cache_read_tokens=context.n_cache_tokens,
+            # cacheWrite is the input that missed the cache (notes 11): input = read + write.
+            n_input_tokens=(
+                None if cache_read is None or cache_write is None else cache_read + cache_write
+            ),
+            n_cache_read_tokens=cache_read,
             n_cache_write_tokens=None,
-            n_output_tokens=context.n_output_tokens,
-            n_requests=metadata.get("requests"),
+            n_output_tokens=totals["output"],
+            n_requests=totals["requests"],
             harness_reported_cost_usd=context.cost_usd,
             parse_warnings=warnings,
         )
@@ -252,7 +280,25 @@ class FrontierPenguin(PenguinAgent):
         else:
             write_meta(self.logs_dir, self._meta())
             metadata["harness_meta"] = "written"
+        metadata["log_scrub"] = self._scrub_trial()
         context.metadata = metadata
+
+    def _scrub_trial(self) -> dict[str, Any]:
+        """SPEC 5.3 step 8 over the trial directory, now and again at process exit."""
+        secrets = tuple(self._secrets)
+        atexit.register(_scrub_quietly, self.trial_dir, secrets)
+        try:
+            report = scrub_dir(self.trial_dir, secrets)
+        except OSError as exc:
+            return {"ok": False, "failed": [f".: cannot scrub ({type(exc).__name__})"]}
+        return {
+            "ok": report.ok,
+            "files_scanned": report.files_scanned,
+            "files_changed": report.files_changed,
+            "literal_hits": report.literal_hits,
+            "pattern_hits": dict(report.pattern_hits),
+            "failed": report.failed,
+        }
 
     def _meta(self) -> dict[str, Any]:
         state = self._state
@@ -285,6 +331,41 @@ class FrontierPenguin(PenguinAgent):
             mcp_servers=[],
             injected=injected,
         )
+
+
+SESSION_FIELDS = ("cacheRead", "cacheWrite", "output", "requests")
+
+
+def session_totals(logs: Path) -> tuple[dict[str, int | None] | None, list[str]]:
+    """Totals of ``penguin cost --by session``'s groups, one field at a time.
+
+    Returns (None, []) when the file is missing or unreadable, as PenguinAgent decides it.
+    A total is None when some group lacks that field or holds something other than a finite
+    number; the list names those fields.
+    """
+    groups = _usage_groups(_read_json(Path(logs) / "penguin-cost-by-session.json"))
+    if groups is None:
+        return None, []
+    totals: dict[str, int | None] = {}
+    missing = []
+    for name in SESSION_FIELDS:
+        values = [group.get(name) for group in groups]
+        if all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+            for v in values
+        ):
+            totals[name] = sum(int(v) for v in values)
+        else:
+            totals[name] = None
+            missing.append(name)
+    return totals, missing
+
+
+def _scrub_quietly(root: Path, secrets: tuple[str, ...]) -> None:
+    try:
+        scrub_dir(root, secrets)
+    except OSError:
+        pass
 
 
 def entry_protocol(entry: dict[str, Any], profile: ModelProfile) -> str:
