@@ -23,10 +23,13 @@ from harness_adapters.common.meta import META_FIELDS, SOFT_STOP_MARGIN_SEC, sha2
 from harness_adapters.common.options import FrontierOptions
 from harness_adapters.common.usage import USAGE_FIELDS
 from harness_adapters.penguin import (
+    HELPER_RETRY_FIXED,
+    HELPER_RETRY_LINE,
     PENGUIN_ABORT_WAIT_SEC,
     FrontierPenguin,
     FrontierPenguinOptions,
     entry_protocol,
+    patched_helper,
 )
 from penguin_agent.agent import CLEANUP_MARGIN_SEC, PenguinAgent, PenguinOptions
 
@@ -463,3 +466,46 @@ def test_no_meta_when_the_run_never_started(host, host_entry, monkeypatch) -> No
     assert context.metadata["harness_meta"] == "not written: the run did not start"
     assert not (host["trial"] / "agent" / "harness_meta.json").exists()
     assert (host["trial"] / "agent" / "usage.json").exists()
+
+
+# -- the helper copy (T63a) ----------------------------------------------------------------
+
+
+def test_patched_helper_retries_the_starting_503_and_changes_nothing_else() -> None:
+    source = Path(__file__).resolve().parents[2] / "penguin_agent" / "helper.mjs"
+    text = source.read_text(encoding="utf-8")
+    fixed = patched_helper(source)
+    assert fixed.count(HELPER_RETRY_FIXED) == 1
+    assert HELPER_RETRY_LINE not in fixed
+    assert fixed.replace(HELPER_RETRY_FIXED, HELPER_RETRY_LINE) == text
+    assert patched_helper() == fixed
+
+
+def test_patched_helper_refuses_a_changed_helper(tmp_path: Path) -> None:
+    changed = tmp_path / "helper-fixture.mjs"
+    changed.write_text("// fixture helper without the retry line\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="expects its max_turns retry line"):
+        patched_helper(changed)
+
+
+def test_install_uploads_the_patched_helper_after_the_parent(host, host_entry, monkeypatch) -> None:
+    agent = _agent(host)
+    calls: list[tuple] = []
+
+    async def parent_install(self, environment) -> None:
+        calls.append(("parent",))
+
+    async def exec_as_root(self, environment, command, **kwargs):
+        calls.append(("root", command))
+
+    class UploadFixture:
+        async def upload_file(self, source, target) -> None:
+            calls.append(("upload", target, Path(source).read_text(encoding="utf-8")))
+
+    monkeypatch.setattr(PenguinAgent, "install", parent_install)
+    monkeypatch.setattr(FrontierPenguin, "exec_as_root", exec_as_root)
+    asyncio.run(agent.install(UploadFixture()))
+    assert [c[0] for c in calls] == ["parent", "upload", "root"]
+    assert calls[1][1] == "/opt/penguin-bench/helper.mjs"
+    assert HELPER_RETRY_FIXED in calls[1][2]
+    assert calls[2][1] == "chmod 644 /opt/penguin-bench/helper.mjs"

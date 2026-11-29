@@ -43,6 +43,7 @@ from __future__ import annotations
 import atexit
 import hmac
 import math
+import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -68,7 +69,9 @@ from harness_adapters.common.scrub import scrub_dir
 from harness_adapters.common.thinking import native
 from harness_adapters.common.usage import apply_to_context, build_usage, write_usage
 from penguin_agent.agent import (
+    ASSETS,
     CLEANUP_MARGIN_SEC,
+    PREFIX,
     PenguinAgent,
     PenguinOptions,
     _read_json,
@@ -80,12 +83,34 @@ HARNESS = "penguin"
 PENGUIN_ABORT_WAIT_SEC = 90
 # run.sh's statuses for a run that never reached the model (docs/notes/penguin_agent.md 7).
 INFRA_STATUSES = ("server_failed", "config_failed")
+# PenguinAgent's helper.mjs retries a 404 from the Agent config API while the server creates
+# the stock Agent, but not the 503 penguin-server 0.2.20 answers while its platform is still
+# starting ("penguin-server is starting", retry-after 1; penguin-server dist/index.js,
+# src/hmr/starting.ts). `server status` already says running then, and under load the gap
+# lasts seconds: T63a's first trial ended in config_failed (put_status and get_status 503).
+# The container gets a copy of the helper that waits for that 503 the same way.
+HELPER_RETRY_LINE = "      if (put.status !== 404) break;\n"
+HELPER_RETRY_FIXED = (
+    "      if (put.status !== 404 && put.status !== 503) break;  "
+    "// FrontierPenguin: 0.2.20 answers 503 while starting\n"
+)
+
 USAGE_SOURCE = (
     "penguin cost --by session (penguin-cost-by-session.json, read by PenguinAgent): "
     "n_input = cacheRead + cacheWrite, as 0.2.20's cacheWrite is the uncached input "
     "(penguin-core usageToTokenCounts: cache_write = prompt_tokens); n_cache_read = cacheRead; "
     "n_output = output (thoughts + response tokens); no separate cache-write count"
 )
+
+
+def patched_helper(source: Path = ASSETS / "helper.mjs") -> str:
+    """PenguinAgent's helper.mjs with the max_turns retry also covering the starting 503."""
+    text = source.read_text(encoding="utf-8")
+    if text.count(HELPER_RETRY_LINE) != 1:
+        raise RuntimeError(
+            f"{source} changed: FrontierPenguin expects its max_turns retry line exactly once"
+        )
+    return text.replace(HELPER_RETRY_LINE, HELPER_RETRY_FIXED)
 
 
 class FrontierPenguinOptions(FrontierOptions, PenguinOptions):
@@ -191,6 +216,12 @@ class FrontierPenguin(PenguinAgent):
     async def install(self, environment: BaseEnvironment) -> None:
         self.check_run_inputs()
         await super().install(environment)
+        helper = patched_helper()
+        with tempfile.TemporaryDirectory(prefix="frontier-penguin-") as tmp:
+            local = Path(tmp) / "helper.mjs"
+            local.write_text(helper, encoding="utf-8")
+            await environment.upload_file(local, str(PREFIX / "helper.mjs"))
+        await self.exec_as_root(environment, command=f"chmod 644 {PREFIX}/helper.mjs")
 
     def _host_model(self) -> tuple[dict[str, Any], dict[str, str]]:
         entry, sources = super()._host_model()
