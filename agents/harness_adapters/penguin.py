@@ -22,7 +22,8 @@
 - puts the shared time-budget note, with {minutes} filled in, before the instruction (D-17);
 - runs `common.inject.check_agent_state` on ``agent_state_tar`` before it is installed;
 - replaces the installed ``helper.mjs`` with a copy whose max_turns retry also waits for the
-  503 penguin-server 0.2.20 answers while starting (``HELPER_RETRY_LINE``, T63a);
+  503 penguin-server 0.2.20 answers while starting (``HELPER_RETRY_LINE``, T63a) and for a
+  refused connection before it listens (``HELPER_PUT_LINE``, T63 A4);
 - after the run writes usage.json (cost recomputed from models.yaml) and harness_meta.json,
   replaces the parent's ``cost_usd`` and ``model_usage`` with the recomputed ones, and sets
   ``metadata["infra_error"]`` when the run never reached the model (run.sh's
@@ -96,6 +97,23 @@ HELPER_RETRY_FIXED = (
     "      if (put.status !== 404 && put.status !== 503) break;  "
     "// FrontierPenguin: 0.2.20 answers 503 while starting\n"
 )
+# Earlier still, server.lock can name the port before the server accepts connections; fetch
+# then throws ("fetch failed") and the helper gave up at once: T63 A4 (t63-a4-penguin-0-1,
+# three trials starting together, load 10) ended in config_failed with that error. The copy
+# retries a refused PUT within the same one-minute loop.
+HELPER_PUT_LINE = (
+    '      put = await api(root, "PUT", configPath, { config: { maxTurns: Number(value) } });\n'
+)
+HELPER_PUT_FIXED = (
+    "      try {\n"
+    '        put = await api(root, "PUT", configPath, { config: { maxTurns: Number(value) } });\n'
+    "      } catch (err) {  // FrontierPenguin: the server may not accept connections yet\n"
+    "        if (attempt === 59) throw err;\n"
+    "        await sleep(1000);\n"
+    "        continue;\n"
+    "      }\n"
+)
+HELPER_PATCHES = ((HELPER_PUT_LINE, HELPER_PUT_FIXED), (HELPER_RETRY_LINE, HELPER_RETRY_FIXED))
 
 USAGE_SOURCE = (
     "penguin cost --by session (penguin-cost-by-session.json, read by PenguinAgent): "
@@ -106,13 +124,17 @@ USAGE_SOURCE = (
 
 
 def patched_helper(source: Path = ASSETS / "helper.mjs") -> str:
-    """PenguinAgent's helper.mjs with the max_turns retry also covering the starting 503."""
+    """PenguinAgent's helper.mjs with the max_turns retry also covering a refused connection
+    and the starting 503 (HELPER_PATCHES)."""
     text = source.read_text(encoding="utf-8")
-    if text.count(HELPER_RETRY_LINE) != 1:
-        raise RuntimeError(
-            f"{source} changed: FrontierPenguin expects its max_turns retry line exactly once"
-        )
-    return text.replace(HELPER_RETRY_LINE, HELPER_RETRY_FIXED)
+    for line, fixed in HELPER_PATCHES:
+        if text.count(line) != 1:
+            raise RuntimeError(
+                f"{source} changed: FrontierPenguin expects each of its max_turns retry lines "
+                "exactly once"
+            )
+        text = text.replace(line, fixed)
+    return text
 
 
 class FrontierPenguinOptions(FrontierOptions, PenguinOptions):

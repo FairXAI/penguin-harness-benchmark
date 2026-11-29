@@ -23,6 +23,8 @@ from harness_adapters.common.meta import META_FIELDS, SOFT_STOP_MARGIN_SEC, sha2
 from harness_adapters.common.options import FrontierOptions
 from harness_adapters.common.usage import USAGE_FIELDS
 from harness_adapters.penguin import (
+    HELPER_PUT_FIXED,
+    HELPER_PUT_LINE,
     HELPER_RETRY_FIXED,
     HELPER_RETRY_LINE,
     PENGUIN_ABORT_WAIT_SEC,
@@ -476,15 +478,17 @@ def test_patched_helper_retries_the_starting_503_and_changes_nothing_else() -> N
     text = source.read_text(encoding="utf-8")
     fixed = patched_helper(source)
     assert fixed.count(HELPER_RETRY_FIXED) == 1
+    assert fixed.count(HELPER_PUT_FIXED) == 1
     assert HELPER_RETRY_LINE not in fixed
-    assert fixed.replace(HELPER_RETRY_FIXED, HELPER_RETRY_LINE) == text
+    restored = fixed.replace(HELPER_RETRY_FIXED, HELPER_RETRY_LINE)
+    assert restored.replace(HELPER_PUT_FIXED, HELPER_PUT_LINE) == text
     assert patched_helper() == fixed
 
 
 def test_patched_helper_refuses_a_changed_helper(tmp_path: Path) -> None:
     changed = tmp_path / "helper-fixture.mjs"
     changed.write_text("// fixture helper without the retry line\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="expects its max_turns retry line"):
+    with pytest.raises(RuntimeError, match="expects each of its max_turns retry lines"):
         patched_helper(changed)
 
 
