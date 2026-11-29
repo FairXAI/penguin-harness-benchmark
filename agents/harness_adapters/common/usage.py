@@ -1,7 +1,7 @@
 """``usage.json``: token counts and recomputed cost, written the same way for every harness.
 
-Each adapter parses its harness's own logs into the counts below, then calls `build_usage`
-and `write_usage`. The cost is always recomputed from the model profile's price table
+Each adapter parses its harness's own logs into the counts below, then calls `build_usage`,
+`write_usage` and `apply_to_context` (which fills Harbor's AgentContext from the result). The cost is always recomputed from the model profile's price table
 (`models.ModelProfile.prices`, USD per million tokens), never taken from the harness, so all
 harnesses are priced by one formula. The harness's own figure, if any, is kept beside it.
 
@@ -35,6 +35,8 @@ import stat
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+
+from harbor.models.agent.context import AgentContext, ModelUsage
 
 from harness_adapters.common.models import ModelProfile, Prices
 
@@ -155,6 +157,34 @@ def build_usage(
         "parse_warnings": [*warnings, *cost_warnings],
     }
     return usage
+
+
+def apply_to_context(context: AgentContext, usage: dict[str, Any], model_key: str) -> None:
+    """Fill Harbor's AgentContext from ``usage`` the same way for every adapter (SPEC 5.3
+    step 7): the token totals, ``cost_usd`` = the recomputed cost (never the harness's own
+    figure), and ``model_usage`` = one entry keyed ``model_key``, the run's ``-m`` value
+    ``<provider>/<model_id>``, which rsi's evaluation worker reads back. What the parent
+    agent put in those fields is replaced. Harbor's ModelUsage cannot hold an unknown count,
+    so ``model_usage`` is cleared when a count is None.
+    """
+    if tuple(usage) != USAGE_FIELDS:
+        raise ValueError("usage must come from build_usage (fields or their order differ)")
+    if not isinstance(model_key, str) or "/" not in model_key.strip("/"):
+        raise ValueError("model_key must be <provider>/<model_id>")
+    counts = (usage["n_input_tokens"], usage["n_cache_read_tokens"], usage["n_output_tokens"])
+    context.n_input_tokens, context.n_cache_tokens, context.n_output_tokens = counts
+    context.cost_usd = usage["cost_usd_recomputed"]
+    if any(count is None for count in counts):
+        context.model_usage = None
+        return
+    context.model_usage = {
+        model_key: ModelUsage(
+            n_input_tokens=counts[0],
+            n_cache_tokens=counts[1],
+            n_output_tokens=counts[2],
+            cost_usd=usage["cost_usd_recomputed"],
+        )
+    }
 
 
 def write_usage(logs_dir: str | Path, usage: dict[str, Any]) -> Path:

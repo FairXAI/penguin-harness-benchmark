@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from harness_adapters.common.models import (
+    OPTIONAL_PROFILE_FIELDS,
     PROFILE_FIELDS,
     REQUIRED_PRICE_FIELDS,
     TOP_LEVEL_FIELDS,
@@ -382,6 +383,30 @@ def test_zero_prices_are_allowed(tmp_path: Path) -> None:
     assert prices == Prices(input=0.0, cache_read=0.0, output=0.0, cache_write=None)
 
 
+def test_max_output_tokens_is_optional() -> None:
+    assert load_models(FIXTURE_FILE).profile("fixture-openai").max_output_tokens is None
+
+
+def test_max_output_tokens_is_read(tmp_path: Path) -> None:
+    data = _valid_data()
+    _first_profile(data)["max_output_tokens"] = 64000
+    assert load_models(_write(tmp_path, data)).profile("fixture-openai").max_output_tokens == 64000
+
+
+@pytest.mark.parametrize(
+    ("value", "got"),
+    [(0, "a number below 1"), (-5, "a number below 1"), (True, "a boolean"),
+     ("64000", "a string"), (1.5, "a number")],
+)
+def test_bad_max_output_tokens(tmp_path: Path, value, got: str) -> None:
+    data = _valid_data()
+    _first_profile(data)["max_output_tokens"] = value
+    with pytest.raises(ModelsConfigError) as err:
+        load_models(_write(tmp_path, data))
+    message = str(err.value)
+    assert "max_output_tokens" in message and got in message
+
+
 def test_placeholder_value_is_rejected(tmp_path: Path) -> None:
     data = _valid_data()
     _first_profile(data)["model_id"] = "<model id from the provider's documentation>"
@@ -395,14 +420,14 @@ def test_example_file_has_the_schema_fields_and_only_placeholders() -> None:
     assert data["schema_version"] == 1
     assert len(data["profiles"]) == 1
     ((name, profile),) = data["profiles"].items()
-    assert tuple(profile) == PROFILE_FIELDS
+    assert tuple(profile) == PROFILE_FIELDS + OPTIONAL_PROFILE_FIELDS
     assert tuple(profile["price_usd_per_mtok"]) == REQUIRED_PRICE_FIELDS
 
     # Every other value is a <...> placeholder, so the example cannot be used by mistake.
     leaves = [data["price_table_version"], name]
     leaves += [value for key, value in profile.items() if key != "price_usd_per_mtok"]
     leaves += list(profile["price_usd_per_mtok"].values())
-    assert len(leaves) == 11
+    assert len(leaves) == 12
     for value in leaves:
         assert isinstance(value, str) and value.startswith("<") and value.endswith(">"), value
     with pytest.raises(ModelsConfigError):

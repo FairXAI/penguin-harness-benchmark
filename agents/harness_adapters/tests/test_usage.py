@@ -12,9 +12,12 @@ from pathlib import Path
 
 import pytest
 
+from harbor.models.agent.context import AgentContext, ModelUsage
+
 from harness_adapters.common.models import Prices, load_models
 from harness_adapters.common.usage import (
     USAGE_FIELDS,
+    apply_to_context,
     build_usage,
     recompute_cost,
     write_usage,
@@ -396,3 +399,49 @@ def test_write_usage_does_not_block_on_a_fifo(tmp_path: Path) -> None:
             write_usage(tmp_path, usage)
     finally:
         os.close(reader)
+
+
+# -- apply_to_context ---------------------------------------------------------------------
+
+
+def _usage_for_context(**counts) -> dict:
+    profile = load_models(FIXTURE_FILE).profile("fixture-openai")
+    values = {"n_input_tokens": 1_000_000, "n_cache_read_tokens": 400_000, "n_output_tokens": 200_000}
+    values.update(counts)
+    return build_usage(harness="penguin", profile=profile, price_table_version="fixture-2000-01-01",
+                       source="fixture", n_cache_write_tokens=None, harness_reported_cost_usd=99.0,
+                       **values)
+
+
+def test_apply_to_context_uses_the_recomputed_cost_and_one_model_key() -> None:
+    # Same counts as test_cost_without_cache_write_price: 26.4 USD recomputed.
+    context = AgentContext(cost_usd=99.0, model_usage={"other/name": ModelUsage(cost_usd=99.0)})
+    apply_to_context(context, _usage_for_context(), "fixture-provider/fixture-model-a")
+    assert (context.n_input_tokens, context.n_cache_tokens, context.n_output_tokens) == (
+        1_000_000, 400_000, 200_000)
+    assert context.cost_usd == _approx(26.4)
+    assert context.model_usage == {
+        "fixture-provider/fixture-model-a": ModelUsage(
+            n_input_tokens=1_000_000, n_cache_tokens=400_000, n_output_tokens=200_000,
+            cost_usd=context.cost_usd)
+    }
+
+
+def test_apply_to_context_clears_model_usage_when_a_count_is_unknown() -> None:
+    context = AgentContext(model_usage={"other/name": ModelUsage()})
+    apply_to_context(context, _usage_for_context(n_output_tokens=None), "fixture-provider/fixture-model-a")
+    assert context.n_output_tokens is None and context.cost_usd is None
+    assert context.model_usage is None
+
+
+@pytest.mark.parametrize("key", ["", "fixture-model-a", "/fixture", "fixture/"])
+def test_apply_to_context_needs_provider_and_model(key: str) -> None:
+    with pytest.raises(ValueError, match="<provider>/<model_id>"):
+        apply_to_context(AgentContext(), _usage_for_context(), key)
+
+
+def test_apply_to_context_takes_only_build_usage_output() -> None:
+    usage = _usage_for_context()
+    usage.pop("parse_warnings")
+    with pytest.raises(ValueError, match="must come from build_usage"):
+        apply_to_context(AgentContext(), usage, "fixture-provider/fixture-model-a")

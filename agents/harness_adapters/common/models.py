@@ -19,6 +19,11 @@ A provider that bills writes to its prompt cache at their own rate adds ``cache_
 ``price_usd_per_mtok``. Every adapter prices tokens from this one table, so all harnesses
 are charged the same way.
 
+``max_output_tokens`` (optional, an integer >= 1) is the largest output-token cap per model
+call that the provider documents for the model; ``source`` says where it comes from. An
+adapter run without ``--ak max_output_tokens`` uses it, so every harness asks for the same
+cap (D-18, SPEC I9).
+
 The file stores the name of the key's environment variable, never a key. Nothing here
 returns a credential except `read_api_key`, whose result the caller must keep private.
 Error messages name the file, profile and field, never a field's value or the value of an
@@ -54,6 +59,7 @@ PROFILE_FIELDS = (
     "price_usd_per_mtok",
     "source",
 )
+OPTIONAL_PROFILE_FIELDS = ("max_output_tokens",)
 REQUIRED_PRICE_FIELDS = ("input", "cache_read", "output")
 OPTIONAL_PRICE_FIELDS = ("cache_write",)
 
@@ -95,6 +101,7 @@ class ModelProfile:
     api_key_env: str
     prices: Prices
     source: str
+    max_output_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -200,7 +207,7 @@ _UniqueKeyLoader.add_constructor(
 
 
 def _profile(where: str, name: str, raw: Any) -> ModelProfile:
-    _check_fields(where, raw, PROFILE_FIELDS)
+    _check_fields(where, raw, PROFILE_FIELDS, OPTIONAL_PROFILE_FIELDS)
     openai_base_url = _url(f"{where}: openai_base_url", raw["openai_base_url"])
     anthropic_base_url = _url(f"{where}: anthropic_base_url", raw["anthropic_base_url"])
     if openai_base_url is None and anthropic_base_url is None:
@@ -223,6 +230,7 @@ def _profile(where: str, name: str, raw: Any) -> ModelProfile:
         api_key_env=api_key_env,
         prices=_prices(f"{where}: price_usd_per_mtok", raw["price_usd_per_mtok"]),
         source=_text(f"{where}: source", raw["source"]),
+        max_output_tokens=_token_cap(f"{where}: max_output_tokens", raw.get("max_output_tokens")),
     )
 
 
@@ -310,6 +318,18 @@ def _price(where: str, value: Any) -> float:
     raise ModelsConfigError(
         f"{where}: expected a number >= 0 (USD per million tokens), got {got}."
     )
+
+
+def _token_cap(where: str, value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        got = _describe(value)
+    elif value < 1:
+        got = "a number below 1"
+    else:
+        return value
+    raise ModelsConfigError(f"{where}: expected an integer >= 1 (tokens), got {got}.")
 
 
 def _describe(value: Any) -> str:
