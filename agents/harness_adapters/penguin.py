@@ -21,6 +21,8 @@
   ``--ak max_output_tokens``, else the profile's ``max_output_tokens`` (D-18, I9);
 - puts the shared time-budget note, with {minutes} filled in, before the instruction (D-17);
 - runs `common.inject.check_agent_state` on ``agent_state_tar`` before it is installed;
+- replaces the installed ``helper.mjs`` with a copy whose max_turns retry also waits for the
+  503 penguin-server 0.2.20 answers while starting (``HELPER_RETRY_LINE``, T63a);
 - after the run writes usage.json (cost recomputed from models.yaml) and harness_meta.json,
   replaces the parent's ``cost_usd`` and ``model_usage`` with the recomputed ones, and sets
   ``metadata["infra_error"]`` when the run never reached the model (run.sh's

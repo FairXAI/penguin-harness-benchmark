@@ -7,7 +7,7 @@ host on the network. Anything that applies to one harness only is a bug.
 
 | Harness | Import path | Status |
 |---|---|---|
-| PenguinHarness 0.2.20 | `harness_adapters.penguin:FrontierPenguin` | written; first real run in progress (T63a) |
+| PenguinHarness 0.2.20 | `harness_adapters.penguin:FrontierPenguin` | ran once for real: problem 0, `deepseek-flash`, 15-minute agent limit (T63a) |
 | Claude Code, Codex, Pi, DSH | | not written yet |
 
 `FrontierPenguin` wraps the existing `penguin_agent:PenguinAgent`, which is not changed;
@@ -51,7 +51,8 @@ tells the agent the remaining whole minutes.
 
 Each trial writes `/logs/agent/harness_meta.json` (harness, version, every setting, the soft
 stop) and `/logs/agent/usage.json` (tokens per kind, null where the harness does not report
-one, and the cost recomputed from `models.yaml`). When the run never reached the model the
+one, and the cost recomputed from `models.yaml`). Use `cost_usd_recomputed`: PenguinHarness's
+own cost is empty when the host model entry has no prices. When the run never reached the model the
 trial's `metadata.infra_error` is set. The trial directory is scrubbed of the key's value
 after the run.
 
