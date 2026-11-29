@@ -34,8 +34,9 @@
   scanner's patterns, SPEC 5.3 step 8) after the parent's literal-only scrub, and again at
   process exit for what the verifier writes; the report goes to ``metadata["log_scrub"]``.
 
-``skill_dir`` and ``inject_dir`` are refused for now; pack them into an ``agent_state_tar``
-(T38 adds the conversion). PenguinHarness 0.2.20 has no web tool to turn off: its built-in
+``skill_dir`` and ``inject_dir`` are refused: pack them into an ``agent_state_tar`` with
+``python -m harness_adapters.common.pack_state`` (T89), which builds the State's AGENTS.md
+the way the other adapters build their instruction file. PenguinHarness 0.2.20 has no web tool to turn off: its built-in
 tools are read_file, edit_file, write_file, exec_command, input_command, run_subagent and
 input_subagent (penguin-core ``dist/index.js``, ``defaultBuiltinTools``), and run.sh passes
 ``--approve allow-all``.
@@ -176,8 +177,8 @@ class FrontierPenguinOptions(FrontierOptions, PenguinOptions):
             )
         if self.skill_dir is not None or self.inject_dir is not None:
             raise ValueError(
-                "skill_dir and inject_dir are not supported by FrontierPenguin yet; pack them "
-                "into an agent_state_tar (T38)"
+                "skill_dir and inject_dir are not supported by FrontierPenguin; pack them "
+                "into an agent_state_tar with python -m harness_adapters.common.pack_state"
             )
         return self
 
