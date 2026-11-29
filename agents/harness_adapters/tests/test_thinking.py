@@ -66,9 +66,9 @@ def test_unconfirmed_levels_raise(harness, level) -> None:
         native(harness, level)
 
 
-def test_dsh_has_no_mapping_yet() -> None:
-    with pytest.raises(ThinkingMapError, match="no confirmed mapping for dsh"):
-        native("dsh", "max")
+def test_dsh_max_is_reasoning_effort_max() -> None:
+    # DSH has no Harbor parent agent: the value goes into its llm-deepseek config (dsh.py).
+    assert native("dsh", "max") == {"reasoningEffort": "max"}
 
 
 def test_unknown_harness_and_level() -> None:
@@ -125,6 +125,7 @@ def test_missing_harness(tmp_path) -> None:
 
 def test_value_without_option(tmp_path) -> None:
     def change(d):
+        d["harnesses"]["dsh"]["option"] = None
         d["harnesses"]["dsh"]["values"]["max"] = "max"
         d["harnesses"]["dsh"]["native_values"] = ["max"]
     assert "option is null" in _broken(tmp_path, change)
