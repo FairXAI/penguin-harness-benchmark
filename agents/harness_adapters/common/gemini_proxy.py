@@ -335,6 +335,19 @@ def anthropic_request(
             # Images from tool results go after all of this message's results.
             for part in images:
                 contents.user(part)
+        elif role == "system":
+            # Claude Code 2.1.332 sends a system message after the first user message
+            # (gp-claude-gemini-0-1). Before the conversation it joins systemInstruction;
+            # inside it, it keeps its place as user text (Gemini has no system turn), like a
+            # late developer message on the Responses side.
+            for block in blocks:
+                if _type_name(block) != "text":
+                    dropped.append(f"system_message:{_type_name(block)}")
+                elif block.get("text"):
+                    if contents.turns:
+                        contents.user({"text": block["text"]})
+                    else:
+                        system_parts.append({"text": block["text"]})
         else:
             dropped.append(f"role:{role}")
     declarations: list[dict[str, Any]] = []
@@ -365,7 +378,7 @@ def anthropic_request(
     gemini = _gemini_body(settings, contents, system_parts, declarations, tool_config,
                           body.get("max_tokens"), sampling)
     return gemini, {"dropped": dropped, "placeholder_signatures": placeholders,
-                    "n_tools": len(declarations), "custom_tools": set()}
+                    "n_tools": len(declarations), "custom_tools": set(), "namespaces": {}}
 
 
 def _anthropic_tool_result(content: Any, dropped: list[str]) -> tuple[str, list[dict[str, Any]]]:
@@ -457,7 +470,26 @@ def responses_request(
     flush_images()
     declarations: list[dict[str, Any]] = []
     custom: set[str] = set()
+    namespaces: dict[str, str] = {}
+    tools: list[Any] = []
     for tool in body.get("tools") or []:
+        if isinstance(tool, dict) and tool.get("type") == "namespace":
+            # Codex 0.172.0 groups its sub-agent tools in a namespace (multi_agent_v1,
+            # gp-codex-gemini-0-1): each function in it is declared on its own, and a call to
+            # it goes back to the client with the namespace.
+            for inner in tool.get("tools") or []:
+                if isinstance(inner, dict) and inner.get("type") == "function" and isinstance(
+                        inner.get("name"), str):
+                    namespaces[inner["name"]] = str(tool.get("name") or "")
+                    tools.append(inner)
+                else:
+                    dropped.append(f"tool:{tool.get('name')}/{_type_name(inner)}")
+        else:
+            tools.append(tool)
+    for tool in tools:
+        if isinstance(tool, dict) and any(d["name"] == tool.get("name") for d in declarations):
+            dropped.append(f"tool:duplicate name {str(tool.get('name'))[:40]}")
+            continue
         if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
             dropped.append(f"tool:{tool.get('type') if isinstance(tool, dict) else '?'}")
             continue
@@ -494,7 +526,8 @@ def responses_request(
     gemini = _gemini_body(settings, contents, system_parts, declarations, tool_config,
                           body.get("max_output_tokens"), sampling)
     return gemini, {"dropped": dropped, "placeholder_signatures": placeholders,
-                    "n_tools": len(declarations), "custom_tools": custom}
+                    "n_tools": len(declarations), "custom_tools": custom,
+                    "namespaces": namespaces}
 
 
 def _custom_input_note(fmt: Any) -> str:
@@ -825,10 +858,12 @@ class AnthropicWriter:
 class ResponsesWriter:
     """OpenAI Responses responses and SSE events."""
 
-    def __init__(self, handler: Any, model: str, custom_tools: set[str]) -> None:
+    def __init__(self, handler: Any, model: str, custom_tools: set[str],
+                 namespaces: dict[str, str] | None = None) -> None:
         self.h = handler
         self.model = model
         self.custom = custom_tools
+        self.namespaces = namespaces or {}
         self.id = new_id("resp_")
         self.created = int(time.time())
         self.seq = 0
@@ -866,8 +901,11 @@ class ResponsesWriter:
             return {"id": item_id, "type": "custom_tool_call", "status": status,
                     "call_id": block["id"], "name": block["name"], "input": text if done else ""}
         arguments = json.dumps(block["args"], ensure_ascii=False)
-        return {"id": item_id, "type": "function_call", "status": status, "call_id": block["id"],
+        item = {"id": item_id, "type": "function_call", "status": status, "call_id": block["id"],
                 "name": block["name"], "arguments": arguments if done else ""}
+        if block["name"] in self.namespaces:
+            item["namespace"] = self.namespaces[block["name"]]
+        return item
 
     def http_error(self, status: int, message: str) -> None:
         self.h.send_json(status, responses_error(status, message))
@@ -1263,6 +1301,8 @@ def request_shape(body: dict[str, Any]) -> dict[str, Any]:
                 "schema_keys": sorted((t.get("input_schema") or t.get("parameters") or {}).keys()),
                 "format": _small(t.get("format")) if "format" in t else None,
                 "keys": sorted(t),
+                "inner": [(i.get("type"), i.get("name")) for i in t["tools"] if isinstance(i, dict)]
+                if isinstance(t.get("tools"), list) else None,
             } if isinstance(t, dict) else type(t).__name__ for t in value]
         else:
             shape[key] = _small(value)
@@ -1392,7 +1432,7 @@ def make_handler(proxy: Proxy) -> type[BaseHTTPRequestHandler]:
                     gemini, notes = responses_request(body, proxy.s, proxy.cache)
                     proxy.dump(RESPONSES, self, body, gemini, notes)
                     writer = ResponsesWriter(self, str(body.get("model") or proxy.s.model),
-                                             notes["custom_tools"])
+                                             notes["custom_tools"], notes["namespaces"])
                     proxy.generate(self, RESPONSES, gemini, notes, bool(body.get("stream")), writer)
                 else:
                     self.send_json(404, {"error": {"type": "not_found_error",

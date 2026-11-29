@@ -324,8 +324,16 @@ def _events(raw: bytes) -> list[tuple[str, dict]]:
     return events
 
 
-def _log(tmp_path: Path) -> list[dict]:
-    return [json.loads(line) for line in (tmp_path / "proxy.jsonl").read_text().splitlines()]
+def _log(tmp_path: Path, n: int = 1) -> list[dict]:
+    # The proxy writes its log line after the reply has gone out; wait for it.
+    path = tmp_path / "proxy.jsonl"
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        lines = path.read_text().splitlines() if path.exists() else []
+        if len(lines) >= n:
+            break
+        time.sleep(0.02)
+    return [json.loads(line) for line in lines]
 
 
 def test_anthropic_stream_event_sequence_and_log(stack) -> None:
@@ -417,7 +425,7 @@ def test_upstream_http_error_keeps_its_status(stack) -> None:
     upstream.script["streamGenerateContent"] = (429, b'{"error": {"code": 429, "message": "quota"}}', 0.0)
     status, _ = _post(base + "/v1/responses", _responses_body())
     assert status == 429
-    assert [r["upstream_status"] for r in _log(tmp_path)] == [400, 400, 429]
+    assert [r["upstream_status"] for r in _log(tmp_path, 3)] == [400, 400, 429]
 
 
 def test_error_in_the_middle_of_a_stream(stack) -> None:
@@ -479,3 +487,31 @@ def test_the_proxy_file_imports_nothing_from_the_package() -> None:
     source = Path(gp.__file__).read_text()
     assert "harness_adapters" not in source.replace("harness_adapters/common/gemini_proxy.py", "")
     assert "import yaml" not in source and "import harbor" not in source
+
+
+def test_anthropic_system_message_keeps_its_place() -> None:
+    body = {"max_tokens": 10, "messages": [
+        {"role": "system", "content": "before"},
+        {"role": "user", "content": "task"},
+        {"role": "system", "content": [{"type": "text", "text": "context", "cache_control": {"type": "ephemeral"}}]}]}
+    gemini, notes = gp.anthropic_request(body, _settings(), gp.SignatureCache())
+    assert gemini["systemInstruction"] == {"parts": [{"text": "before"}]}
+    assert gemini["contents"] == [{"role": "user", "parts": [{"text": "task"}, {"text": "context"}]}]
+    assert notes["dropped"] == []
+
+
+def test_namespace_tools_are_declared_and_calls_carry_the_namespace() -> None:
+    inner = {"type": "function", "name": "spawn_agent", "description": "Spawn", "parameters": SCHEMA}
+    body = {**_responses_body(), "tools": [
+        {"type": "function", "name": "exec_command", "parameters": SCHEMA},
+        {"type": "namespace", "name": "multi_agent_v1", "description": "Agents",
+         "tools": [inner, {"type": "web_search"}]}]}
+    gemini, notes = gp.responses_request(body, _settings(), gp.SignatureCache())
+    names = [d["name"] for d in gemini["tools"][0]["functionDeclarations"]]
+    assert names == ["exec_command", "spawn_agent"]
+    assert notes["namespaces"] == {"spawn_agent": "multi_agent_v1"}
+    assert notes["dropped"] == ["tool:multi_agent_v1/web_search"]
+    writer = gp.ResponsesWriter(None, "m", set(), notes["namespaces"])
+    item = writer.item(0, {"kind": "call", "name": "spawn_agent", "args": {}, "id": "call_1"})
+    assert item["namespace"] == "multi_agent_v1" and item["name"] == "spawn_agent"
+    assert "namespace" not in writer.item(1, {"kind": "call", "name": "exec_command", "args": {}, "id": "c"})
