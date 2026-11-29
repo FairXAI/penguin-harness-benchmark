@@ -20,6 +20,12 @@
 5. `frontier_finish` from ``populate_context_post_run``: usage.json with the recomputed cost,
    Harbor's token and cost fields, harness_meta.json, and the scrub of the whole trial
    directory (now and at process exit), the same steps FrontierPenguin takes.
+
+A profile without the harness's own protocol URL but with ``google_base_url`` runs through
+the protocol proxy ``common/gemini_proxy.py`` (D-22): `frontier_upload_proxy` copies it in,
+`proxy_start` / `PROXY_STOP` wrap the CLI (start on 127.0.0.1, wait for /healthz, delete the
+key file, give the CLI a placeholder key; stop after the CLI), and `proxy_usage` takes the
+token counts from the proxy's log, the same source and formula for Claude Code and Codex.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from typing import Any
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
+from harness_adapters.common.gemini_proxy import summarize_log
 from harness_adapters.common.inject import stage_injection
 from harness_adapters.common.meta import (
     adapter_git_commit,
@@ -43,6 +50,7 @@ from harness_adapters.common.meta import (
     compose_instruction,
     effective_work_sec,
     harbor_agent_timeout_sec,
+    proxied_protocol,
     render_time_budget_note,
     write_meta,
 )
@@ -55,6 +63,25 @@ RUN_DIR = PurePosixPath("/run/fcs-run")
 KILL_AFTER_SEC = 30
 EXIT_CODE_FILE = "harness_exit_code.txt"
 BUNDLE_FIELDS = ("harness", "package", "harness_version", "node_version", "arch", "commands")
+
+GEMINI_PROXY_FILE = Path(__file__).with_name("gemini_proxy.py")
+GEMINI_PROXY_PORT = 41917
+GEMINI_PROXY_URL = f"http://127.0.0.1:{GEMINI_PROXY_PORT}"
+GEMINI_PROXY_LOG = "gemini-proxy.jsonl"
+GEMINI_PROXY_KEY_ENV = "GEMINI_PROXY_API_KEY"
+# What the CLI gets instead of the key when the proxy holds it.
+GEMINI_PROXY_PLACEHOLDER_KEY = "fcs-gemini-proxy-placeholder"
+# Unified thinking level -> Gemini thinkingConfig.thinkingLevel. Only max is confirmed (D-15);
+# "max" is accepted by gemini-4-hydrogen (probe1 2c, 2026-11-30).
+GEMINI_THINKING_LEVELS = {"max": "max"}
+PROXY_STOP = "kill $FCS_PROXY_PID 2>/dev/null; wait $FCS_PROXY_PID 2>/dev/null"
+PROXY_USAGE_SOURCE = (
+    "gemini-proxy log (gemini-proxy.jsonl; proxy sha256 {sha256}): over its generate requests, "
+    "sum promptTokenCount = n_input, cachedContentTokenCount = n_cache_read, "
+    "candidatesTokenCount + thoughtsTokenCount = n_output, thoughtsTokenCount = n_reasoning; "
+    "n_requests = generate requests. The harness's own count ({harness_source}) is only "
+    "compared, in parse_warnings"
+)
 
 
 def bundle_prefix(harness: str) -> PurePosixPath:
@@ -106,6 +133,7 @@ class FrontierInstalled:
         self._instruction: str | None = None
         self._note: str | None = None
         self._injected: dict[str, Any] = {}
+        self._proxy_sha256: str | None = None
 
     # -- paths ---------------------------------------------------------------------------
 
@@ -255,6 +283,104 @@ class FrontierInstalled:
     def key_export(variable: str, path: str) -> str:
         """Shell that puts the key file into ``variable`` and deletes the file."""
         return f'export {variable}="$(cat {path})" && rm -f {path} && '
+
+    # -- the gemini protocol proxy (D-22) ---------------------------------------------------
+
+    def uses_gemini_proxy(self, native_url: str | None) -> bool:
+        """True when the profile lacks this harness's own protocol URL but has google_base_url."""
+        return native_url is None and self.options.profile.google_base_url is not None
+
+    def gemini_thinking_level(self) -> str:
+        level = GEMINI_THINKING_LEVELS.get(self.options.thinking)
+        if level is None:
+            raise ValueError(
+                f"thinking level {self.options.thinking!r} has no confirmed Gemini thinkingLevel "
+                "for the proxy (D-15: only max is mapped)"
+            )
+        return level
+
+    async def frontier_upload_proxy(self, environment: BaseEnvironment) -> str:
+        """Copy gemini_proxy.py into the container; return its path."""
+        self._proxy_sha256 = sha256_file(GEMINI_PROXY_FILE)
+        return await self._upload_private(
+            environment, RUN_DIR, GEMINI_PROXY_FILE.name,
+            GEMINI_PROXY_FILE.read_text(encoding="utf-8"),
+        )
+
+    def proxy_start(self, proxy_file: str, key_file: str, placeholder_variable: str) -> str:
+        """Shell that starts the proxy with the key in its environment only, waits for
+        /healthz, deletes the key file and exports a placeholder into ``placeholder_variable``.
+        Ends with ``&& ``; the CLI command follows, then `PROXY_STOP`."""
+        if self._max_output_tokens is None:
+            raise RuntimeError("frontier_check() must run before the run")
+        profile = self.options.profile
+        logs = self.environment_logs_dir.as_posix()
+        args = " ".join([
+            f"--port {GEMINI_PROXY_PORT}",
+            f"--upstream-base {shlex.quote(profile.google_base_url or '')}",
+            f"--model {shlex.quote(profile.model_id)}",
+            f"--thinking-level {shlex.quote(self.gemini_thinking_level())}",
+            f"--max-output-tokens {self._max_output_tokens}",
+            f"--key-env {GEMINI_PROXY_KEY_ENV}",
+            f"--log {logs}/{GEMINI_PROXY_LOG}",
+            f"--signature-file {RUN_DIR.as_posix()}/gemini-proxy-signatures.jsonl",
+            f"--debug-dir {logs}/gemini-proxy-debug --debug-count 5",
+        ])
+        return (
+            f'{GEMINI_PROXY_KEY_ENV}="$(cat {key_file})" python3 -I {proxy_file} {args} '
+            f"> {logs}/gemini-proxy.stderr 2>&1 & FCS_PROXY_PID=$!; "
+            f"python3 -I {proxy_file} --wait-healthz --port {GEMINI_PROXY_PORT} --timeout-sec 60; "
+            f"FCS_PROXY_OK=$?; rm -f {key_file}; "
+            'if [ "$FCS_PROXY_OK" != 0 ]; then kill $FCS_PROXY_PID 2>/dev/null; '
+            'echo "gemini proxy did not start" >&2; exit 3; fi; '
+            f"export {placeholder_variable}={GEMINI_PROXY_PLACEHOLDER_KEY} && "
+        )
+
+    def proxy_protocol(self, client_protocol: str) -> str:
+        if self._proxy_sha256 is None:
+            self._proxy_sha256 = sha256_file(GEMINI_PROXY_FILE)
+        return proxied_protocol(client_protocol, self._proxy_sha256)
+
+    def proxy_usage_source(self, harness_source: str) -> str:
+        if self._proxy_sha256 is None:
+            self._proxy_sha256 = sha256_file(GEMINI_PROXY_FILE)
+        return PROXY_USAGE_SOURCE.format(sha256=self._proxy_sha256, harness_source=harness_source)
+
+    def proxy_usage(self, harness_usage: dict[str, Any]) -> dict[str, Any]:
+        """Token counts from the proxy's log; the harness's own counts are only compared."""
+        warnings = [f"harness's own log: {w}" for w in harness_usage.get("warnings", [])]
+        log = summarize_log(self.logs_dir / GEMINI_PROXY_LOG)
+        if not log["exists"]:
+            warnings.append(f"no {GEMINI_PROXY_LOG}: the proxy may not have started")
+            return {"n_input_tokens": None, "n_cache_read_tokens": None, "n_cache_write_tokens": None,
+                    "n_output_tokens": None, "n_reasoning_tokens": None, "n_requests": None,
+                    "harness_reported_cost_usd": harness_usage.get("harness_reported_cost_usd"),
+                    "warnings": warnings}
+        ours = {
+            "n_input_tokens": log["promptTokenCount"],
+            "n_cache_read_tokens": log["cachedContentTokenCount"],
+            "n_output_tokens": log["candidatesTokenCount"] + log["thoughtsTokenCount"],
+        }
+        odd = {k: v for k, v in log["statuses"].items() if k != "200"}
+        if odd:
+            warnings.append(f"upstream statuses other than 200 in the proxy log: {odd}")
+        if log["n_ok_without_usage"]:
+            warnings.append(f"{log['n_ok_without_usage']} upstream request(s) with status 200 but "
+                            "no usageMetadata (a stream cut off?) are not counted")
+        if log["n_placeholder_signatures"]:
+            warnings.append(f"{log['n_placeholder_signatures']} placeholder thought signature(s) sent")
+        if log["dropped"]:
+            warnings.append(f"the proxy dropped what Google cannot take: {', '.join(log['dropped'])}")
+        if not log["n_cached_reported"]:
+            warnings.append("the upstream reported no cachedContentTokenCount: n_cache_read is 0")
+        for name, value in ours.items():
+            theirs = harness_usage.get(name)
+            if theirs != value:
+                warnings.append(f"{name}: the harness's own count is {theirs}, the proxy log's {value}")
+        return {**ours, "n_cache_write_tokens": None, "n_reasoning_tokens": log["thoughtsTokenCount"],
+                "n_requests": log["n_generate"] or None,
+                "harness_reported_cost_usd": harness_usage.get("harness_reported_cost_usd"),
+                "warnings": warnings}
 
     # -- 4. the run ------------------------------------------------------------------------
 

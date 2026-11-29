@@ -8,6 +8,8 @@
 # `cache_write` under price_usd_per_mtok. max_output_tokens is the largest output cap per
 # model call that the provider documents for the model (an integer); adapters use it when
 # --ak max_output_tokens is not given (D-18), so it may be left out only if every run sets that.
+# Optional google_base_url: a Google generateContent URL for a model with neither of the other
+# two URLs; Claude Code and Codex then reach it through common/gemini_proxy.py (D-22).
 schema_version: 1
 price_table_version: "<date the prices were copied, e.g. YYYY-MM-DD>"
 profiles:

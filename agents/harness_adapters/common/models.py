@@ -19,6 +19,11 @@ A provider that bills writes to its prompt cache at their own rate adds ``cache_
 ``price_usd_per_mtok``. Every adapter prices tokens from this one table, so all harnesses
 are charged the same way.
 
+``google_base_url`` (optional) is the provider's Google generateContent URL (e.g. the
+gateway's ``/api/google``). A profile may leave both ``openai_base_url`` and
+``anthropic_base_url`` null when it sets this: Claude Code and Codex then reach the model
+through the protocol proxy ``common/gemini_proxy.py`` (D-22).
+
 ``max_output_tokens`` (optional, an integer >= 1) is the largest output-token cap per model
 call that the provider documents for the model; ``source`` says where it comes from. An
 adapter run without ``--ak max_output_tokens`` uses it, so every harness asks for the same
@@ -60,6 +65,8 @@ PROFILE_FIELDS = (
     "source",
 )
 OPTIONAL_PROFILE_FIELDS = ("max_output_tokens",)
+# Only for a provider reached through common/gemini_proxy.py (D-22); not in models.example.yaml.
+PROXY_PROFILE_FIELDS = ("google_base_url",)
 REQUIRED_PRICE_FIELDS = ("input", "cache_read", "output")
 OPTIONAL_PRICE_FIELDS = ("cache_write",)
 
@@ -102,6 +109,7 @@ class ModelProfile:
     prices: Prices
     source: str
     max_output_tokens: int | None = None
+    google_base_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -207,12 +215,14 @@ _UniqueKeyLoader.add_constructor(
 
 
 def _profile(where: str, name: str, raw: Any) -> ModelProfile:
-    _check_fields(where, raw, PROFILE_FIELDS, OPTIONAL_PROFILE_FIELDS)
+    _check_fields(where, raw, PROFILE_FIELDS, OPTIONAL_PROFILE_FIELDS + PROXY_PROFILE_FIELDS)
     openai_base_url = _url(f"{where}: openai_base_url", raw["openai_base_url"])
     anthropic_base_url = _url(f"{where}: anthropic_base_url", raw["anthropic_base_url"])
-    if openai_base_url is None and anthropic_base_url is None:
+    google_base_url = _url(f"{where}: google_base_url", raw.get("google_base_url"))
+    if openai_base_url is None and anthropic_base_url is None and google_base_url is None:
         raise ModelsConfigError(
-            f"{where}: set openai_base_url or anthropic_base_url; both are null."
+            f"{where}: set openai_base_url or anthropic_base_url (or google_base_url); "
+            "both are null."
         )
     api_key_env = _text(f"{where}: api_key_env", raw["api_key_env"])
     if not ENV_NAME_PATTERN.fullmatch(api_key_env):
@@ -231,6 +241,7 @@ def _profile(where: str, name: str, raw: Any) -> ModelProfile:
         prices=_prices(f"{where}: price_usd_per_mtok", raw["price_usd_per_mtok"]),
         source=_text(f"{where}: source", raw["source"]),
         max_output_tokens=_token_cap(f"{where}: max_output_tokens", raw.get("max_output_tokens")),
+        google_base_url=google_base_url,
     )
 
 

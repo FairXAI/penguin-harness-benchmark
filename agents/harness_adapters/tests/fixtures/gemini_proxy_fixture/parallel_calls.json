@@ -1,0 +1,53 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "bash",
+              "args": {
+                "command": "echo a"
+              },
+              "id": "call_7238218933988424428"
+            },
+            "thoughtSignature": "AY89a19IsZ/1EXwtUX6qhyhH9yKPHPdkT52aT0+pLdDNYOltGsqHwd502F/WqbVBYcO3/JMDhkbA601Belvk5cCPQUHJwfvEGGPdI2Iw2m+ekeEy+2/ZbM7/MO/6U/qZjql/7RuCLSd3iOnRKAIFtl4BxrFTihh6yEL54MqZyC3bOtjdN1vPN4YiGDPiUB3+Rnr5XAHEEbQvraAK+1gyoAqobVFJO+JMOr10yTyWFu+dl43wefpd15hJIYM4DIptUxZsJvfQLXxtVBZG5ojR8h+n9hmNnxE8KbGlYjhzM5uOicGAMO4F4uZgysBbL2d0YqCYFwutCjtcJ+ErpqN77fG71cC1Rc7ZCCM/Vmyc6cHv3XZB4Ts="
+          },
+          {
+            "functionCall": {
+              "name": "bash",
+              "args": {
+                "command": "echo b"
+              },
+              "id": "call_7238218933988424649"
+            }
+          }
+        ]
+      },
+      "finishReason": "STOP"
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 111,
+    "candidatesTokenCount": 38,
+    "totalTokenCount": 189,
+    "trafficType": "ON_DEMAND",
+    "promptTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 111
+      }
+    ],
+    "candidatesTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 38
+      }
+    ],
+    "thoughtsTokenCount": 40
+  },
+  "modelVersion": "gemini-4-hydrogen",
+  "createTime": "2026-11-29T18:57:55.228960Z",
+  "responseId": "s3UMa-D8DZiWvdAP48jiiQg"
+}

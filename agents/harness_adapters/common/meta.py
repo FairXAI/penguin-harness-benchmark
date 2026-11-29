@@ -56,6 +56,21 @@ PROTOCOL_URL_FIELDS = {
     "openai-responses": "openai_base_url",
 }
 
+# A client protocol carried by common/gemini_proxy.py to Google's generateContent (D-22);
+# its base_url_host is the profile's google_base_url. Built by `proxied_protocol`.
+PROXIED_PROTOCOL = re.compile(
+    r"^(anthropic-messages|openai-responses) via gemini-proxy [0-9a-f]{12} to google-generatecontent$"
+)
+
+
+def proxied_protocol(client_protocol: str, proxy_sha256: str) -> str:
+    """``<client protocol> via gemini-proxy <sha256[:12]> to google-generatecontent``."""
+    protocol = f"{client_protocol} via gemini-proxy {proxy_sha256[:12]} to google-generatecontent"
+    if not PROXIED_PROTOCOL.fullmatch(protocol):
+        raise ValueError("client_protocol or proxy_sha256 is not one the proxy carries")
+    return protocol
+
+
 # Field order of harness_meta.json (SPEC 6.1).
 META_FIELDS = (
     "schema_version",
@@ -248,9 +263,15 @@ def build_meta(
         isinstance(adapter_git_commit, str) and COMMIT_PATTERN.fullmatch(adapter_git_commit)
     ):
         raise ValueError("adapter_git_commit must be a 40-character commit hash or None")
-    if protocol not in PROTOCOL_URL_FIELDS:
-        raise ValueError(f"protocol must be one of {', '.join(PROTOCOL_URL_FIELDS)}")
-    url_field = PROTOCOL_URL_FIELDS[protocol]
+    if PROXIED_PROTOCOL.fullmatch(protocol):
+        url_field = "google_base_url"
+    elif protocol in PROTOCOL_URL_FIELDS:
+        url_field = PROTOCOL_URL_FIELDS[protocol]
+    else:
+        raise ValueError(
+            f"protocol must be one of {', '.join(PROTOCOL_URL_FIELDS)}, or one built by "
+            "proxied_protocol"
+        )
     base_url = getattr(profile, url_field)
     if base_url is None:
         raise ValueError(f"profile {profile.name!r} has no {url_field} for protocol {protocol}")

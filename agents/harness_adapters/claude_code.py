@@ -25,6 +25,11 @@ headless ``--print --output-format=stream-json`` run with ``bypassPermissions``)
   session transcripts' assistant messages when the run was stopped before it (the stream's
   assistant events carry ``output_tokens`` 0, T65 A4); harness_meta.json; the scrub.
 
+A profile with no ``anthropic_base_url`` but a ``google_base_url`` (gemini, D-22) runs through
+``common/gemini_proxy.py`` in the container: ``ANTHROPIC_BASE_URL`` is the proxy on
+127.0.0.1, the CLI gets a placeholder key, the proxy the real one; usage.json then comes from
+the proxy's log and ``protocol`` names both ends. With ``anthropic_base_url`` nothing changes.
+
 ``skill_dir`` or an ``agent_state_tar`` (T38, common.inject): the Skills go to
 ``$CLAUDE_CONFIG_DIR/skills/`` (where the parent copies a task's Skills), the reader note to
 ``$CLAUDE_CONFIG_DIR/CLAUDE.md`` (user memory). ``inject_dir`` is refused (D-04).
@@ -41,7 +46,12 @@ from harbor.models.agent.context import AgentContext
 from pydantic import model_validator
 
 from harness_adapters.common.options import FrontierOptions
-from harness_adapters.common.runtime import FrontierInstalled, read_jsonl
+from harness_adapters.common.runtime import (
+    GEMINI_PROXY_URL,
+    PROXY_STOP,
+    FrontierInstalled,
+    read_jsonl,
+)
 from harness_adapters.common.thinking import native
 
 HARNESS = "claude_code"
@@ -118,13 +128,20 @@ class FrontierClaudeCode(FrontierInstalled, ClaudeCode):
     def get_version_command(self) -> str | None:
         return f"{self.bin('claude')} --version"
 
+    @property
+    def via_proxy(self) -> bool:
+        return self.uses_gemini_proxy(self.options.profile.anthropic_base_url)
+
     async def install(self, environment: BaseEnvironment) -> None:
         self.frontier_check()
-        if not self.options.profile.anthropic_base_url:
+        if not self.options.profile.anthropic_base_url and not self.via_proxy:
             raise ValueError(
-                f"profile {self.options.profile.name} has no anthropic_base_url: Claude Code "
-                "speaks the Anthropic Messages API only (D-22)"
+                f"profile {self.options.profile.name} has no anthropic_base_url (nor a "
+                "google_base_url for the proxy): Claude Code speaks the Anthropic Messages API "
+                "only (D-22)"
             )
+        if self.via_proxy:
+            self.gemini_thinking_level()
         await self.frontier_install(environment)
 
     async def run(
@@ -137,7 +154,7 @@ class FrontierClaudeCode(FrontierInstalled, ClaudeCode):
         config_dir = (self.environment_logs_dir / "sessions").as_posix()
         env = {
             "CLAUDE_CONFIG_DIR": config_dir,
-            "ANTHROPIC_BASE_URL": profile.anthropic_base_url,
+            "ANTHROPIC_BASE_URL": GEMINI_PROXY_URL if self.via_proxy else profile.anthropic_base_url,
             "ANTHROPIC_MODEL": model,
             "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
             "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
@@ -168,14 +185,19 @@ class FrontierClaudeCode(FrontierInstalled, ClaudeCode):
             f"--disallowedTools {','.join(TOOLS_DISABLED)} --print < {prompt_file}"
         )
         log = (self.environment_logs_dir / OUTPUT_FILE).as_posix()
-        await self.exec_as_agent(
-            environment,
-            command=(
+        if self.via_proxy:
+            proxy_file = await self.frontier_upload_proxy(environment)
+            command = (
+                self.proxy_start(proxy_file, key_file, "ANTHROPIC_API_KEY")
+                + f"{self.soft_stop(claude)} 2>&1 | tee {log}; FCS_RC=$?; {PROXY_STOP}; "
+                "exit $FCS_RC"
+            )
+        else:
+            command = (
                 self.key_export("ANTHROPIC_API_KEY", key_file)
                 + f"{self.soft_stop(claude)} 2>&1 | tee {log}"
-            ),
-            env=env,
-        )
+            )
+        await self.exec_as_agent(environment, command=command, env=env)
 
     def populate_context_post_run(self, context: AgentContext) -> None:
         warnings: list[str] = []
@@ -188,12 +210,19 @@ class FrontierClaudeCode(FrontierInstalled, ClaudeCode):
         usage = claude_usage(
             read_jsonl(self.logs_dir / OUTPUT_FILE), self.options.profile.model_id, transcripts
         )
+        protocol, thinking_native, source = PROTOCOL, self._thinking_native, USAGE_SOURCE
+        if self.via_proxy:
+            usage = self.proxy_usage(usage)
+            protocol = self.proxy_protocol(PROTOCOL)
+            thinking_native = {**thinking_native,
+                               "gemini_thinking_level": self.gemini_thinking_level()}
+            source = self.proxy_usage_source(USAGE_SOURCE)
         self.frontier_finish(
             context,
-            protocol=PROTOCOL,
-            thinking_native=self._thinking_native,
+            protocol=protocol,
+            thinking_native=thinking_native,
             tools_disabled=TOOLS_DISABLED,
-            source=USAGE_SOURCE,
+            source=source,
             parse_warnings=[*warnings, *usage.pop("warnings")],
             **usage,
         )
