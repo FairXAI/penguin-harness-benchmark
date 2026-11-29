@@ -28,7 +28,11 @@ headless CLI, not ACP), the route the DSH documentation gives for one task witho
 - ``danger-full-access`` = no sandbox and approval ``never``, as Claude Code's
   bypassPermissions and Codex's --dangerously-bypass-approvals-and-sandbox;
 - the time-budget note before the instruction (D-17), the shared soft stop (D-16);
-- usage.json from the session logs (USAGE_SOURCE); harness_meta.json; the scrub.
+- usage.json from the session logs (USAGE_SOURCE); harness_meta.json; the scrub. DSH writes
+  each session as ``session.v4.jsonl.zstd``, one zstd frame per append; after the run the
+  bundle's Node decompresses it in the container (``dsh_unzstd.mjs``) into plain JSONL, so
+  the parser, the scrub and the secret scanner read it. If no session log can be read, the
+  ``step_end`` usage of the ``--json`` stream is summed instead, with a warning.
 
 ``skill_dir``, ``inject_dir`` and ``agent_state_tar`` are refused until the shared injection
 (T38) lands.
@@ -56,6 +60,8 @@ OUTPUT_FILE = "dsh.txt"
 DSH_PROVIDER = "deepseek-official"
 DSH_HOME = RUN_DIR / "dsh-home"
 PATCH_FILE = "dsh-patch.yml"
+UNZSTD_SCRIPT = Path(__file__).with_name("dsh_unzstd.mjs")
+UNZSTD_LOG = "dsh-unzstd.txt"
 KEY_VARIABLE = "DEEPSEEK_API_KEY"
 TOOLS_DISABLED = ["tool-web"]
 # Config entries of DSH 0.2.2-rc.5's headless profile (dsh --profile headless --dump-config)
@@ -70,10 +76,15 @@ DISABLED_ENTRIES = (
     "session-title-llm",
 )
 USAGE_SOURCE = (
-    "dsh session logs ($DSH_HOME/sessions/**/*.jsonl): data.usage of every assistant/message "
-    "and compaction/summary event, and the usage chunk of every assistant/attempt stream, "
-    "summed (inputTokens + cacheReadTokens + cacheWriteTokens = n_input, DSH's counts being "
-    "disjoint; outputTokens includes reasoningTokens); n_requests = those usage records"
+    "dsh session logs ($DSH_HOME/sessions/**/session.v4.jsonl, decompressed from .zstd after "
+    "the run): data.usage of every assistant/message and compaction/summary event, and the "
+    "usage chunk of every assistant/attempt stream, summed (inputTokens + cacheReadTokens + "
+    "cacheWriteTokens = n_input, DSH's counts being disjoint; outputTokens includes "
+    "reasoningTokens); n_requests = those usage records"
+)
+STDOUT_SOURCE = (
+    f"dsh --json stream ({OUTPUT_FILE}), used because no session log could be read: the usage "
+    "of every status step_end event, summed as for the session logs; n_requests = those events"
 )
 
 
@@ -160,8 +171,12 @@ class FrontierDSH(FrontierInstalled, BaseInstalledAgent):
         patch_file = await self._upload_private(
             environment, RUN_DIR, PATCH_FILE, self.patch_yaml()
         )
+        unzstd = await self._upload_private(
+            environment, RUN_DIR, UNZSTD_SCRIPT.name, UNZSTD_SCRIPT.read_text(encoding="utf-8")
+        )
         home = DSH_HOME.as_posix()
         logs = self.environment_logs_dir.as_posix()
+        node = (self.prefix / "node" / "bin" / "node").as_posix()
         dsh = (
             f"{self.bin('dsh')} --profile headless --patch {patch_file} --json "
             f"--permission-mode danger-full-access - < {prompt_file}"
@@ -173,19 +188,26 @@ class FrontierDSH(FrontierInstalled, BaseInstalledAgent):
                 + f"mkdir -p {home} && "
                 + f"{{ {self.soft_stop(dsh)} 2>&1 | tee {logs}/{OUTPUT_FILE}; }}; "
                 f"mkdir -p {logs} && rm -rf {logs}/sessions && "
-                f"if [ -d {home}/sessions ]; then cp -R {home}/sessions {logs}/sessions; fi"
+                f"if [ -d {home}/sessions ]; then cp -R {home}/sessions {logs}/sessions && "
+                f"{node} {unzstd} {logs}/sessions > {logs}/{UNZSTD_LOG} 2>&1; fi"
             ),
             env={"DSH_HOME": home},
         )
 
     def populate_context_post_run(self, context: AgentContext) -> None:
         usage = dsh_usage(self.logs_dir / "sessions")
+        source = USAGE_SOURCE
+        if usage["n_requests"] is None:
+            fallback = dsh_stdout_usage(read_jsonl(self.logs_dir / OUTPUT_FILE))
+            if fallback["n_requests"] is not None:
+                fallback["warnings"] = usage["warnings"] + fallback["warnings"]
+                usage, source = fallback, STDOUT_SOURCE
         self.frontier_finish(
             context,
             protocol=PROTOCOL,
             thinking_native=self._thinking_native,
             tools_disabled=TOOLS_DISABLED,
-            source=USAGE_SOURCE,
+            source=source,
             parse_warnings=usage.pop("warnings"),
             **usage,
         )
@@ -232,12 +254,32 @@ def dsh_usage(sessions: Path) -> dict[str, Any]:
                     missing += 1
             elif kind == "assistant/attempt":
                 records.extend(_stream_usage(data.get("stream")))
+    compressed = sorted(Path(sessions).rglob("*.jsonl.zstd")) if Path(sessions).is_dir() else []
+    if compressed:
+        warnings.append(f"{len(compressed)} session log(s) left compressed (see {UNZSTD_LOG})")
     if not files:
         warnings.append("no session log found")
     if missing:
         warnings.append(f"{missing} assistant message(s) carry no usage; not counted")
     if not records:
         warnings.append("no usage record in the session logs")
+    return _sum_usage(records, warnings)
+
+
+def dsh_stdout_usage(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Token counts from the ``--json`` stream's step_end events (STDOUT_SOURCE)."""
+    records = [
+        event["usage"]
+        for event in events
+        if event.get("type") == "status" and event.get("phase") == "step_end"
+        and _is_usage(event.get("usage"))
+    ]
+    warnings = [] if records else [f"no step_end usage in {OUTPUT_FILE}"]
+    return _sum_usage(records, warnings)
+
+
+def _sum_usage(records: list[dict[str, Any]], warnings: list[str]) -> dict[str, Any]:
+    if not records:
         return {"n_input_tokens": None, "n_cache_read_tokens": None, "n_cache_write_tokens": None,
                 "n_output_tokens": None, "n_reasoning_tokens": None, "n_requests": None,
                 "harness_reported_cost_usd": None, "warnings": warnings}
