@@ -113,3 +113,28 @@ def test_proxy_usage_comes_from_the_log(tmp_path: Path) -> None:
     (tmp_path / "none").mkdir()
     missing = _stub(tmp_path / "none").proxy_usage({"warnings": []})
     assert missing["n_input_tokens"] is None and "no gemini-proxy.jsonl" in missing["warnings"][0]
+
+
+def _proxied(cls, tmp_path: Path, thinking_native: dict):
+    agent = object.__new__(cls)
+    agent.options = SimpleNamespace(profile=_models(tmp_path).profile("fixture-google"), thinking="max")
+    agent._thinking_native = thinking_native
+    agent._max_output_tokens = 1000
+    return agent
+
+
+def test_pi_and_dsh_point_their_client_at_the_proxy(tmp_path: Path) -> None:
+    import yaml
+
+    from harness_adapters.common.runtime import GEMINI_PROXY_URL
+    from harness_adapters.dsh import FrontierDSH
+    from harness_adapters.pi import FrontierPi
+
+    pi = _proxied(FrontierPi, tmp_path, {"thinking": "xhigh"})
+    assert pi.via_proxy
+    provider = json.loads(pi.models_json())["providers"]["fcs"]
+    assert provider["baseUrl"] == GEMINI_PROXY_URL + "/v1" and provider["api"] == "openai-responses"
+    dsh = _proxied(FrontierDSH, tmp_path, {"reasoningEffort": "max"})
+    assert dsh.via_proxy
+    route = yaml.safe_load(dsh.patch_yaml())[0]
+    assert route["id"] == "llm-deepseek" and route["config"]["baseURL"] == GEMINI_PROXY_URL

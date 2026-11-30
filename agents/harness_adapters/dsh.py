@@ -34,6 +34,15 @@ headless CLI, not ACP), the route the DSH documentation gives for one task witho
   the parser, the scrub and the secret scanner read it. If no session log can be read, the
   ``step_end`` usage of the ``--json`` stream is summed instead, with a warning.
 
+A profile with no ``anthropic_base_url`` but a ``google_base_url`` (gemini, D-22) runs through
+``common/gemini_proxy.py`` in the container, as Claude Code does: the same ``llm-deepseek``
+Messages route, with ``baseURL`` = the proxy on 127.0.0.1 and a placeholder key; the proxy has
+the real key and sets the model's thinking and output cap, so DSH's ``reasoningEffort`` does
+not reach gemini. usage.json then comes from the proxy's log and ``protocol`` names both ends.
+DSH's own Google route (pi-ai's Google API) is not used: it knows the thinking levels minimal
+to xhigh only, so it could not send the ``max`` the other harnesses get. With
+``anthropic_base_url`` nothing changes.
+
 ``skill_dir`` or an ``agent_state_tar`` (T38, common.inject): the Skills go to
 ``$DSH_HOME/skills/``, the reader note to ``$DSH_HOME/AGENTS.md`` (DSH's user skill root and
 user-global instructions: dsh-skill-filesystem and dsh-agent-instructions READMEs).
@@ -53,7 +62,13 @@ from harbor.models.agent.context import AgentContext
 from pydantic import model_validator
 
 from harness_adapters.common.options import FrontierOptions
-from harness_adapters.common.runtime import RUN_DIR, FrontierInstalled, read_jsonl
+from harness_adapters.common.runtime import (
+    GEMINI_PROXY_URL,
+    PROXY_STOP,
+    RUN_DIR,
+    FrontierInstalled,
+    read_jsonl,
+)
 from harness_adapters.common.thinking import native
 
 HARNESS = "dsh"
@@ -126,9 +141,17 @@ class FrontierDSH(FrontierInstalled, BaseInstalledAgent):
     def get_version_command(self) -> str | None:
         return f"{self.bin('dsh')} --version"
 
+    @property
+    def via_proxy(self) -> bool:
+        return self.uses_gemini_proxy(self.options.profile.anthropic_base_url)
+
     async def install(self, environment: BaseEnvironment) -> None:
         self.frontier_check()
         profile = self.options.profile
+        if self.via_proxy:
+            self.gemini_thinking_level()
+            await self.frontier_install(environment)
+            return
         if profile.provider != "deepseek":
             raise ValueError(
                 f"profile {profile.name} is not a DeepSeek model: this adapter uses DSH's "
@@ -148,7 +171,7 @@ class FrontierDSH(FrontierInstalled, BaseInstalledAgent):
             {
                 "id": "llm-deepseek",
                 "config": {
-                    "baseURL": profile.anthropic_base_url,
+                    "baseURL": GEMINI_PROXY_URL if self.via_proxy else profile.anthropic_base_url,
                     "apiKeyEnv": KEY_VARIABLE,
                     "reasoningEffort": self._thinking_native["reasoningEffort"],
                     "maxTokens": self._max_output_tokens,
@@ -182,12 +205,18 @@ class FrontierDSH(FrontierInstalled, BaseInstalledAgent):
             f"{self.bin('dsh')} --profile headless --patch {patch_file} --json "
             f"--permission-mode danger-full-access - < {prompt_file}"
         )
+        if self.via_proxy:
+            proxy_file = await self.frontier_upload_proxy(environment)
+            start = self.proxy_start(proxy_file, key_file, KEY_VARIABLE)
+            stop = f"{PROXY_STOP}; "
+        else:
+            start, stop = self.key_export(KEY_VARIABLE, key_file), ""
         await self.exec_as_agent(
             environment,
             command=(
-                self.key_export(KEY_VARIABLE, key_file)
+                start
                 + f"mkdir -p {home} && "
-                + f"{{ {self.soft_stop(dsh)} 2>&1 | tee {logs}/{OUTPUT_FILE}; }}; "
+                + f"{{ {self.soft_stop(dsh)} 2>&1 | tee {logs}/{OUTPUT_FILE}; }}; {stop}"
                 f"mkdir -p {logs} && rm -rf {logs}/sessions && "
                 f"if [ -d {home}/sessions ]; then cp -R {home}/sessions {logs}/sessions && "
                 f"{node} {unzstd} {logs}/sessions > {logs}/{UNZSTD_LOG} 2>&1; fi"
@@ -203,10 +232,17 @@ class FrontierDSH(FrontierInstalled, BaseInstalledAgent):
             if fallback["n_requests"] is not None:
                 fallback["warnings"] = usage["warnings"] + fallback["warnings"]
                 usage, source = fallback, STDOUT_SOURCE
+        protocol, thinking_native = PROTOCOL, self._thinking_native
+        if self.via_proxy:
+            usage = self.proxy_usage(usage)
+            protocol = self.proxy_protocol(PROTOCOL)
+            thinking_native = {**thinking_native,
+                               "gemini_thinking_level": self.gemini_thinking_level()}
+            source = self.proxy_usage_source(source)
         self.frontier_finish(
             context,
-            protocol=PROTOCOL,
-            thinking_native=self._thinking_native,
+            protocol=protocol,
+            thinking_native=thinking_native,
             tools_disabled=TOOLS_DISABLED,
             source=source,
             parse_warnings=usage.pop("warnings"),
