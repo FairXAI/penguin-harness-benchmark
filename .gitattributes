@@ -1,0 +1,9 @@
+# Shell scripts and the Node helpers are executed inside Linux task containers; a CRLF
+# checkout breaks them under /bin/sh (dash reads `set -eu\r` as an illegal option).
+*.sh text eol=lf
+*.mjs text eol=lf
+
+# Text this repository authors and parses itself.
+*.py text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
