@@ -1,5 +1,6 @@
 """Shared extension options, request metering and current-attempt accounting."""
 import shlex
+from importlib import import_module
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -9,7 +10,39 @@ from harness_adapters.common.runtime import RUN_DIR
 from .checkpoint import attempt_usage
 
 
-class ExecutionOptions(FrontierOptions):
+class MeasurementOptions(FrontierOptions):
+    frontiercs_measurement_manifest: str | None = Field(default=None)
+
+    @field_validator("frontiercs_measurement_manifest")
+    @classmethod
+    def _measurement_file(cls, value):
+        value = _host_path(value, want_dir=False)
+        if value:
+            import_module("harness_adapters.frontiercs-common.workspace").read_manifest(value)
+        return value
+
+
+class MeasurementFeatures:
+    async def run(self, instruction, environment, context):
+        path = getattr(self.options, "frontiercs_measurement_manifest", None)
+        if not path:
+            return await self._run_harness(instruction, environment, context)
+        workspace = import_module("harness_adapters.frontiercs-common.workspace")
+        evidence = import_module("harness_adapters.frontiercs-common.evidence")
+        manifest = workspace.read_manifest(path)
+        try:
+            await workspace.prepare(self, environment, manifest)
+            return await self._run_harness(instruction, environment, context)
+        finally:
+            # A collector failure must never replace the original solver failure.
+            try:
+                await evidence.export_answers(self, environment, manifest)
+            except Exception as exc:
+                self.logs_dir.mkdir(parents=True, exist_ok=True)
+                (self.logs_dir / "measurement-export-error.txt").write_text(str(exc))
+
+
+class ExecutionOptions(MeasurementOptions):
     record_request_timing: bool = Field(default=False)
     preserve_sessions: bool = Field(default=False)
     retry_transport_errors: bool = Field(default=False, description="DSH transport retries only.")
@@ -24,6 +57,8 @@ class ExecutionOptions(FrontierOptions):
 
     @model_validator(mode="after")
     def _resume_accounting(self):
+        if self.resume_from_trial and self.frontiercs_measurement_manifest:
+            raise ValueError("measurement cannot resume a previous session")
         if self.resume_from_trial:
             self.preserve_sessions = True
             # Non-DSH transcripts contain inherited usage; meter this attempt separately.
@@ -53,7 +88,7 @@ async def timed_base(agent, environment, upstream):
     return f"http://127.0.0.1:{port}{addr.path}"
 
 
-class ExecutionFeatures:
+class ExecutionFeatures(MeasurementFeatures):
     @property
     def extension_enabled(self):
         opts = self.options

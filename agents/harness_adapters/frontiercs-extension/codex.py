@@ -39,11 +39,11 @@ class FrontierCodex(ExecutionFeatures, StandardAgent):
         ]
         return "\n".join(lines)
 
-    async def run(
+    async def _run_harness(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
     ) -> None:
         if not self.extension_enabled:
-            return await super().run(instruction, environment, context)
+            return await StandardAgent.run(self, instruction, environment, context)
         self._timed_endpoint = await timed_base(self, environment, self.options.profile.openai_base_url)
         key_file = await self.frontier_upload_secret(environment)
         prompt_file = await self.frontier_upload_instruction(environment, instruction)

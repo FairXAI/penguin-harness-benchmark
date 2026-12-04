@@ -10,3 +10,6 @@
 /agents/**/__pycache__/
 /.venv/
 /.local/
+
+# Local agent tests.
+/agents/**/tests/

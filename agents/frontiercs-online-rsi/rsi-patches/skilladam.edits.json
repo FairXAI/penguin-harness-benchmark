@@ -1,0 +1,14 @@
+[
+  {
+    "file": "references/training.md",
+    "old": "## Initialize\n\n1. Run the initialization tasks without a learned working Skill. Save the answers, trajectories and evaluator feedback as the raw baseline.\n2. From that evidence, write an initial Skill: reusable procedures that explain successful approaches and address observed failures. Give it a stable Skill name, description and version in YAML frontmatter. Preserve the complete Skill folder, including supporting files, as the initialization result.\n3. Set the EIT to an empty issue list, the running variance `V` to zero and the first edit budget to `base_budget`.\n",
+    "new": "## Initialize\n\nPerform initialization once, before the first proposal iteration.\n\n1. Read the supplied initial Skill at `starting_skill`, including SKILL.md\n   and all supporting files. Use it as the initial working Skill.\n   Preserve its complete folder, stable Skill name, description and version\n   as the initialization result.\n2. Set the EIT to an empty issue list, the running variance `V` to zero\n   and the first edit budget to `base_budget`.\n\nFor each proposal iteration, begin with the last accepted Skill and\noptimizer state from the preceding iteration. Do not repeat initialization\nbetween proposal iterations.\n",
+    "reason": "Use the supplied initial Skill as the initial working Skill; initialize the EIT, variance and edit budget once and carry the retained Skill and optimizer state across proposal iterations."
+  },
+  {
+    "file": "references/training.md",
+    "old": "do not start Harbor trials between tasks or candidates.",
+    "new": "use the benchmark execution interface for independent Harbor task trials.",
+    "reason": "Only the task execution environment changes; the continuing training Session is retained."
+  }
+]

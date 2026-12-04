@@ -1,0 +1,1 @@
+"""FrontierCS online RSI support."""

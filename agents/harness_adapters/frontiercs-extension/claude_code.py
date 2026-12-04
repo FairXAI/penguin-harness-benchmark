@@ -21,11 +21,11 @@ class FrontierClaudeCodeOptions(ExecutionOptions, StandardOptions):
 class FrontierClaudeCode(ExecutionFeatures, StandardAgent):
     options_model = FrontierClaudeCodeOptions
 
-    async def run(
+    async def _run_harness(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
     ) -> None:
         if not self.extension_enabled:
-            return await super().run(instruction, environment, context)
+            return await StandardAgent.run(self, instruction, environment, context)
         profile = self.options.profile
         self._timed_endpoint = await timed_base(self, environment, self.options.profile.anthropic_base_url)
         key_file = await self.frontier_upload_secret(environment)

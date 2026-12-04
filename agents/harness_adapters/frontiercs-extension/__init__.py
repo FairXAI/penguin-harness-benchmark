@@ -1,1 +1,1 @@
-"""Explicit, task-independent checkpoint, retry and request-timing adapters."""
+"""Optional checkpoint, timing and independent FrontierCS measurement hooks."""

@@ -1,0 +1,14 @@
+[
+  {
+    "file": "references/initialization.md",
+    "old": "Keep the output the task asks for.\n\n## Delegation",
+    "new": "Keep the output the task asks for.\nFor the supplied benchmark tasks, first read and apply `skills/<basis-name>/SKILL.md` and its\nreferenced files; it contains the supplied common starting procedures.\n\n## Delegation",
+    "reason": "Invoke the common basis through RRSI’s existing nested-Skill component; retain the original template and all other components."
+  },
+  {
+    "file": "references/initialization.md",
+    "old": "Nothing\n   nested ships in `H_0`.",
+    "new": "The supplied common S_0 is the initial nested Skill: copy the complete\n   `starting_skill` folder into `SLOT/skills/<basis-name>/` without modifying any file.\n   Keep its original frontmatter and supporting files; do not summarize it again.\n   Replace `<basis-name>` in the directory and Procedure with its frontmatter `name`.",
+    "reason": "Populate the existing nested-Skill input slot with the unchanged common S_0."
+  }
+]

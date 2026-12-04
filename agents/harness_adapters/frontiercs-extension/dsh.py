@@ -22,11 +22,11 @@ class FrontierDSHOptions(ExecutionOptions, StandardOptions):
 class FrontierDSH(ExecutionFeatures, StandardAgent):
     options_model = FrontierDSHOptions
 
-    async def run(
+    async def _run_harness(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
     ) -> None:
         if not self.extension_enabled:
-            return await super().run(instruction, environment, context)
+            return await StandardAgent.run(self, instruction, environment, context)
         key_file = await self.frontier_upload_secret(environment)
         prompt_file = await self.frontier_upload_instruction(environment, instruction)
         patch_file = await self._upload_private(
