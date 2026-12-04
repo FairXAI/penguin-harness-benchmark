@@ -9,3 +9,4 @@
 # Python caches and environments of the repository's own code.
 /agents/**/__pycache__/
 /.venv/
+/.local/
