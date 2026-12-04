@@ -56,7 +56,7 @@ class FrontierOptions(AgentOptions):
         description="Name of the profile in models_file that this run uses.",
     )
     thinking: ThinkingLevel = Field(
-        default="max",
+        default="high",
         description="Unified thinking level (D-15); thinking_map.yaml translates it per harness.",
     )
     time_budget_note: str = Field(

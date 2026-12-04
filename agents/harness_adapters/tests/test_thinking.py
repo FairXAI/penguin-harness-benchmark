@@ -59,7 +59,15 @@ def test_table_matches_the_parent_agents_options(harness) -> None:
             PARENT_OPTIONS[harness].model_validate({entry.option: value})
 
 
-@pytest.mark.parametrize("level", ["low", "medium", "high", "xhigh"])
+@pytest.mark.parametrize("harness, option", [
+    ("penguin", "thinking"), ("claude_code", "reasoning_effort"),
+    ("codex", "reasoning_effort"), ("pi", "thinking"), ("dsh", "reasoningEffort"),
+])
+def test_high_maps_directly(harness, option) -> None:
+    assert native(harness, "high") == {option: "high"}
+
+
+@pytest.mark.parametrize("level", ["low", "medium", "xhigh"])
 @pytest.mark.parametrize("harness", HARNESSES)
 def test_unconfirmed_levels_raise(harness, level) -> None:
     with pytest.raises(ThinkingMapError, match="no confirmed mapping"):

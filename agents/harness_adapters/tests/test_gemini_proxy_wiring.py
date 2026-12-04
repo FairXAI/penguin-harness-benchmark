@@ -92,7 +92,9 @@ def test_proxy_start_command(tmp_path: Path) -> None:
                  "--upstream-base https://fixture.invalid/api/google", "--log /logs/agent/gemini-proxy.jsonl"):
         assert part in command
     stub.options.thinking = "high"
-    with pytest.raises(ValueError, match="only max"):
+    assert "--thinking-level high" in stub.proxy_start("p", "k", "V")
+    stub.options.thinking = "low"
+    with pytest.raises(ValueError, match="mapped levels: high, max"):
         stub.proxy_start("p", "k", "V")
 
 
@@ -123,18 +125,26 @@ def _proxied(cls, tmp_path: Path, thinking_native: dict):
     return agent
 
 
-def test_pi_and_dsh_point_their_client_at_the_proxy(tmp_path: Path) -> None:
+@pytest.mark.parametrize("level", ["high", "max"])
+def test_pi_and_dsh_point_their_client_at_the_proxy(tmp_path: Path, level: str) -> None:
     import yaml
 
     from harness_adapters.common.runtime import GEMINI_PROXY_URL
     from harness_adapters.dsh import FrontierDSH
     from harness_adapters.pi import FrontierPi
 
-    pi = _proxied(FrontierPi, tmp_path, {"thinking": "xhigh"})
+    pi_level = "xhigh" if level == "max" else "high"
+    pi = _proxied(FrontierPi, tmp_path, {"thinking": pi_level})
+    pi.options.thinking = level
     assert pi.via_proxy
     provider = json.loads(pi.models_json())["providers"]["fcs"]
     assert provider["baseUrl"] == GEMINI_PROXY_URL + "/v1" and provider["api"] == "openai-responses"
-    dsh = _proxied(FrontierDSH, tmp_path, {"reasoningEffort": "max"})
+    assert provider["models"][0]["thinkingLevelMap"] == {pi_level: level}
+    assert pi.gemini_thinking_level() == level
+    dsh = _proxied(FrontierDSH, tmp_path, {"reasoningEffort": level})
+    dsh.options.thinking = level
     assert dsh.via_proxy
     route = yaml.safe_load(dsh.patch_yaml())[0]
     assert route["id"] == "llm-deepseek" and route["config"]["baseURL"] == GEMINI_PROXY_URL
+    assert route["config"]["reasoningEffort"] == level
+    assert dsh.gemini_thinking_level() == level

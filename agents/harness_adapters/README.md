@@ -27,7 +27,7 @@ checks and log scrubbing.
 | `model_profile` | required | Profile in that file. `-m <provider>/<model_id>` must match it. |
 | `install_bundle` | required | Host path of the harness's offline bundle. |
 | `harness_version` | required | Must equal the bundle's version. |
-| `thinking` | `max` | One level for every harness; `common/thinking_map.yaml` translates it. |
+| `thinking` | `high` | One level for every harness; `common/thinking_map.yaml` translates it. |
 | `time_budget_note` | shared text | Put before the instruction; `{minutes}` becomes the working minutes. |
 | `max_output_tokens` | the profile's | Output cap per model call. |
 | `agent_state_tar` | none | PenguinHarness Agent State to start from (checked before install). |

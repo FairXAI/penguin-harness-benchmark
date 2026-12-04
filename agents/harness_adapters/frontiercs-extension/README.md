@@ -67,24 +67,49 @@ Historical results and their recorded import paths remain historical evidence.
 
 ## Experiment names
 
-Use `util/experiment_name.py` when preparing an experiment directory or setting
-Harbor's `--job-name`. It maps `deepseek-flash` to `ds`, `gemini-4-hydrogen` to
-`gm4`, and `gpt-6.2-sol` to `gpt62`; provider-prefixed model names also work.
+Use `util/experiment_name.py` for every new experiment's output path:
+
+```text
+<runs-root>/<harness>/<rsi-method>-<model>/T<task>--rsi<iterations>--<MMDD-HHMM>-r<run-index>/
+```
+
+`model` is the configured nickname: `deepseek-flash` → `ds`,
+`gemini-4-hydrogen` → `gm4`, and `gpt-6.2-sol` → `gpt62`.
+Provider-prefixed model IDs also work. Use `claudecode` in paths;
+`claude_code` remains the configuration value and is normalized by the helper.
+The task prefix is uppercase `T`; use double hyphens before `rsi` and the stamp.
+Baseline requires `rsi0`. For RSI methods, the number is the configured maximum
+update count, not the repetition index or the number of inner measurements.
 
 ```bash
 python3 "{repo_root}/agents/harness_adapters/frontiercs-extension/util/experiment_name.py" \
   --method skilladam --harness penguin --problem 309 --model deepseek/deepseek-flash \
   --rsi-iterations 2 --stamp 1204-1430 --run-index 1
-# skilladam-penguin-p309-ds-rsi2-1204-1430-r1
+# penguin/skilladam-ds/T309--rsi2--1204-1430-r1
+
+python3 "{repo_root}/agents/harness_adapters/frontiercs-extension/util/experiment_name.py" \
+  --method baseline --harness penguin --problem 212 --model openai/gpt-6.2-sol \
+  --rsi-iterations 0 --stamp 1204-1919 --run-index 1
+# penguin/baseline-gpt62/T212--rsi0--1204-1919-r1
 ```
 
+The CLI defaults to `--format path`, returning the relative three-level path.
+Python callers use `experiment_path(...)` for that path and `experiment_name(...)`
+for only the leaf name. Set Harbor's top-level `--job-name` to the leaf name
+(`T212--rsi0--1204-1919-r1`) and `-o` to `<experiment-directory>/harbor`.
+The CLI also accepts `--format name` for that leaf name; never use a relative path
+containing slashes as a Harbor job name.
+
 Without `--stamp`, the helper uses the current UTC minute (`MMDD-HHMM`). For three
-independent runs in one batch, pass the same stamp and indices 1, 2 and 3. The
-`rsi` number is the configured maximum update count, not the repetition index.
+independent runs in one batch, pass the same stamp and indices 1, 2 and 3.
 Create each experiment directory exclusively (fail if it exists) before preparing
-its State and passing its name to Harbor. Keep logs, State snapshots, all measured
-Skill versions and their solutions in that experiment's directory. The helper
-only formats the name; it does not change models, learning parameters or artifacts.
+its State. Keep logs, State snapshots, all measured Skill versions and their
+solutions inside it. New online RSI runs validate the output suffix against the
+harness, method, model, task and configured update count before creating output.
+Baseline launchers use this same helper. Internal measurement IDs remain scoped
+inside the experiment directory; they are not separate top-level experiments.
+The helper never starts a run or migrates results. Existing running experiments
+and historical paths remain untouched; rename them separately after completion.
 
 ## Verification
 

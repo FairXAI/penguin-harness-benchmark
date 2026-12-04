@@ -90,7 +90,7 @@ def _error(kwargs: dict) -> str:
 
 def test_required_options_and_defaults(host) -> None:
     options = _parse(_kwargs(host))
-    assert options.thinking == "max"
+    assert options.thinking == "high"
     assert options.time_budget_note == DEFAULT_TIME_BUDGET_NOTE
     assert options.max_output_tokens is None
     for name in ("skill_dir", "inject_dir", "agent_state_tar", "host_penguin_home",

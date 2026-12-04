@@ -7,30 +7,31 @@ models_file: /path/to/models.yaml
 model_profile: deepseek-flash
 install_bundle: /path/to/codex-0.172.0-node24.18.0.tar.gz
 harness_version: 0.172.0
-thinking: max
+thinking: high
 host_penguin_home: /path/to/penguin-home
 host_project_id: default_project
 base_config: /path/to/penguin-default-config.json
 baseline: [/path/to/completed-baseline-trial]
 initial_skill: /path/to/shared/task157-codex-deepseek
-output: /path/to/runs/codex/skillopt-deepseek/157
+# Generate with experiment_name.py; use a fresh UTC batch stamp and repetition index.
+output: /path/to/runs/codex/skillopt-ds/T157--rsi3--1204-1430-r1
 algorithm: skillopt
 mode: fresh
 platform_root: /path/to/rsi-platform-at-e7f50c2197da0d3d1581df98c36a883bcf9d551d
 native:
   prefix: /path/to/penguin-bench
   model_profile: deepseek-flash
-  timeout_sec: 28800
+  timeout_sec: 10800
 generator:
   prefix: /path/to/penguin-bench
   model_profile: deepseek-flash
   timeout_sec: 1200
 parameters:
-  epochs: 4
+  epochs: 3
   rollout_batch_size: 1
   reflection_minibatch_size: 1
   merge_batch_size: 1
   analyst_refinement_passes: 3
-  L_max: 4
-  L_min: 2
+  L_max: 3
+  L_min: 3
 allow_agent_hosts: [your-model-gateway.example]

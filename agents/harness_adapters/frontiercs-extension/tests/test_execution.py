@@ -90,9 +90,80 @@ def test_extensions_keep_gemini_proxy_path(tmp_path, module, cls):
 def test_standard_imports_do_not_load_extensions():
     subprocess.run([sys.executable, "-c", """
 import sys
-from harness_adapters import dsh, pi, codex, claude_code
-assert not any(n.startswith('harness_adapters.frontiercs-extension') for n in sys.modules)
+from harness_adapters import dsh, pi, codex, claude_code, penguin, penguin_recorded
+assert not any(n.startswith(('harness_adapters.frontiercs-extension',
+                             'harness_adapters.frontiercs-common')) for n in sys.modules)
 """], check=True)
+
+
+@pytest.mark.parametrize("folder", ["ordinary", "aaa-results-task2", "aaa-results-task6"])
+def test_penguin_without_manifest_delegates_without_loading_measurement(tmp_path, monkeypatch, folder):
+    module = importlib.import_module("harness_adapters.frontiercs-extension.penguin")
+    runtime = importlib.import_module("harness_adapters.frontiercs-extension.util.runtime")
+    agent = object.__new__(module.FrontierPenguin)
+    agent.logs_dir = tmp_path / folder / "agent"
+    agent.options = SimpleNamespace(frontiercs_measurement_manifest=None)
+    native_run = AsyncMock(return_value="native result")
+    monkeypatch.setattr(module.StandardAgent, "run", native_run)
+
+    def unexpected_import(name):
+        pytest.fail(f"disabled measurement loaded {name}")
+
+    monkeypatch.setattr(runtime, "import_module", unexpected_import)
+    environment, context = object(), object()
+    assert asyncio.run(agent.run("task", environment, context)) == "native result"
+    native_run.assert_awaited_once_with(agent, "task", environment, context)
+    assert not agent.logs_dir.exists()
+
+
+@pytest.mark.parametrize("solver_fails", [False, True])
+def test_penguin_manifest_wraps_native_run_and_exports(tmp_path, monkeypatch, solver_fails):
+    module = importlib.import_module("harness_adapters.frontiercs-extension.penguin")
+    workspace = importlib.import_module("harness_adapters.frontiercs-common.workspace")
+    evidence = importlib.import_module("harness_adapters.frontiercs-common.evidence")
+    agent = object.__new__(module.FrontierPenguin)
+    agent.logs_dir = tmp_path
+    agent.options = SimpleNamespace(frontiercs_measurement_manifest="manifest.json")
+    manifest = {"mode": "fresh"}
+    environment, context = object(), object()
+    calls = []
+
+    async def prepare(*args):
+        assert args == (agent, environment, manifest)
+        calls.append("prepare")
+
+    async def solve(*args):
+        assert args == (agent, "task", environment, context)
+        calls.append("solve")
+        if solver_fails:
+            raise RuntimeError("native failure")
+        return "native result"
+
+    async def export(*args):
+        assert args == (agent, environment, manifest)
+        calls.append("export")
+
+    monkeypatch.setattr(workspace, "read_manifest", lambda path: manifest)
+    monkeypatch.setattr(workspace, "prepare", prepare)
+    monkeypatch.setattr(module.StandardAgent, "run", solve)
+    monkeypatch.setattr(evidence, "export_answers", export)
+    if solver_fails:
+        with pytest.raises(RuntimeError, match="native failure"):
+            asyncio.run(agent.run("task", environment, context))
+    else:
+        assert asyncio.run(agent.run("task", environment, context)) == "native result"
+    assert calls == ["prepare", "solve", "export"]
+
+
+def test_penguin_measurement_options_do_not_change_standard_or_legacy_options():
+    module = importlib.import_module("harness_adapters.frontiercs-extension.penguin")
+    from harness_adapters.penguin_recorded import FrontierPenguinRecorded
+
+    field = "frontiercs_measurement_manifest"
+    assert field not in module.StandardOptions.model_fields
+    assert field not in FrontierPenguinRecorded.options_model.model_fields
+    assert module.FrontierPenguinOptions.model_fields[field].default is None
+    assert module.FrontierPenguin.install is module.StandardAgent.install
 
 
 @pytest.mark.parametrize("module,cls", ADAPTERS)

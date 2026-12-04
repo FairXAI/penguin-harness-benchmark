@@ -154,7 +154,7 @@ def test_skill_dir_and_inject_dir_are_refused_for_now(host, name: str) -> None:
 
 
 def test_unmapped_thinking_level_is_refused(host) -> None:
-    # thinking_map.yaml confirms only "max" so far (D-15).
+    # low remains unmapped; high and max are supported.
     with pytest.raises(Exception, match="penguin"):
         _agent(host, thinking="low")
 
@@ -260,8 +260,8 @@ def test_entry_protocol() -> None:
 # -- the Agent State -----------------------------------------------------------------------
 
 
-def _state_tar(tmp_path: Path, **memory) -> Path:
-    config = {"model": {"thinking_level": "max"}, "memory": {"enabled": False, **memory},
+def _state_tar(tmp_path: Path, thinking: str = "high", **memory) -> Path:
+    config = {"model": {"thinking_level": thinking}, "memory": {"enabled": False, **memory},
               "hooks": {"enabled": False}}
     path = tmp_path / "state-fixture.tar.gz"
     with tarfile.open(path, "w:gz") as tar:
@@ -324,9 +324,12 @@ def test_note_is_rendered_before_the_parent_adds_it(host, host_entry, monkeypatc
                     "note": "You have 41 minutes of wall-clock time for this task."}
 
 
-def test_outputs_after_a_run(host, host_entry, monkeypatch) -> None:
-    state = _state_tar(host["tmp"])
-    agent = _prepared(host, host_entry, monkeypatch, agent_state_tar=str(state))
+@pytest.mark.parametrize("thinking", [None, "max"])
+def test_outputs_after_a_run(host, host_entry, monkeypatch, thinking) -> None:
+    level = thinking or "high"
+    state = _state_tar(host["tmp"], thinking=level)
+    extra = {} if thinking is None else {"thinking": thinking}
+    agent = _prepared(host, host_entry, monkeypatch, agent_state_tar=str(state), **extra)
     _run(agent, monkeypatch, "Solve problem fixture.\n")
     logs = host["trial"] / "agent"
     _write_penguin_logs(logs)
@@ -356,7 +359,7 @@ def test_outputs_after_a_run(host, host_entry, monkeypatch) -> None:
     assert meta["install_bundle_sha256"] == FIXTURE_BUNDLE_SHA
     assert meta["model_profile"] == "fixture-openai" and meta["protocol"] == "openai-chat"
     assert meta["base_url_host"] == "fixture.invalid"
-    assert meta["thinking_level"] == "max" and meta["thinking_native"] == {"thinking": "max"}
+    assert meta["thinking_level"] == level and meta["thinking_native"] == {"thinking": level}
     assert meta["max_output_tokens"] == 64000 and meta["run_timeout_sec"] == 2490
     assert meta["instruction_sha256"] == sha256_text("Solve problem fixture.\n")
     assert meta["time_budget_note_sha256"] == sha256_text(

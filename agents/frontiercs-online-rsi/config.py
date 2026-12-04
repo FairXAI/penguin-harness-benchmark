@@ -21,7 +21,7 @@ class NativeConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     prefix: Path
     model_profile: str
-    timeout_sec: int = Field(default=7200, gt=0)
+    timeout_sec: int = Field(default=10800, gt=0)
 
 
 class Config(BaseModel):
@@ -33,7 +33,7 @@ class Config(BaseModel):
     model_profile: str
     install_bundle: Path
     harness_version: str
-    thinking: Literal["low", "medium", "high", "xhigh", "max"] = "max"
+    thinking: Literal["low", "medium", "high", "xhigh", "max"] = "high"
     host_penguin_home: Path
     host_project_id: str = "default_project"
     base_config: Path | None = None

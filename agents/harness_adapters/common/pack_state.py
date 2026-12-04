@@ -22,7 +22,7 @@ This builds the State that carries them to every harness, PenguinHarness include
 The result is checked with `inject.check_agent_state` before this prints its summary.
 
     python -m harness_adapters.common.pack_state --base-config <penguin-default-config.json> \\
-        --thinking max --skill <trial>/artifacts/submission/skill [--inject-dir <dir>] \\
+        --thinking high --skill <trial>/artifacts/submission/skill [--inject-dir <dir>] \\
         --out <state.tar.gz>
 """
 

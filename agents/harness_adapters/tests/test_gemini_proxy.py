@@ -68,16 +68,17 @@ def _anthropic_body(**extra: Any) -> dict:
     }
 
 
-def test_anthropic_request_passes_content_and_sets_the_launch_settings() -> None:
+@pytest.mark.parametrize("level", ["high", "max"])
+def test_anthropic_request_passes_content_and_sets_the_launch_settings(level) -> None:
     cache = gp.SignatureCache()
     cache.put("fc:call_1", "sig-1")
-    body, notes = gp.anthropic_request(_anthropic_body(), _settings(), cache)
+    body, notes = gp.anthropic_request(_anthropic_body(), _settings(thinking_level=level), cache)
     assert body["systemInstruction"] == {"parts": [{"text": "You are Claude Code."}, {"text": "Env: /app"}]}
     assert body["tools"] == [{"functionDeclarations": [
         {"name": "Bash", "description": "Run a command", "parametersJsonSchema": SCHEMA}]}]
     assert notes["dropped"] == ["tool:web_search_20250305"]
     # the launch settings, not the client's thinking budget; the smaller client cap wins
-    assert body["generationConfig"] == {"maxOutputTokens": 32000, "thinkingConfig": {"thinkingLevel": "max"}}
+    assert body["generationConfig"] == {"maxOutputTokens": 32000, "thinkingConfig": {"thinkingLevel": level}}
     turns = body["contents"]
     assert [t["role"] for t in turns] == ["user", "model", "user", "user"]
     model = turns[1]["parts"]
